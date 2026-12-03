@@ -55,6 +55,60 @@ suite('native compiler', () => {
 		assert.strictEqual(results[1].consoleOutput, undefined);
 	});
 
+	test('a too slow test is neither passed nor failed, and the method name stays the one before at', () => {
+		const slow = { exitCode: 1, durationMs: 300, output: 'Test passed: Adder.Add(1, 2) is 4 in Add at Adder.strict:line 2 (0.02 ms)\n' +
+			'Test too slow: Adder.Add(2, 2) is 4 in Add at Adder.strict:line 3 (300 ms)\n' +
+			'0 tests failed, 1 too slow, 0 not judged in Adder.strict\n' };
+		assert.strictEqual(crashText(slow), undefined);
+		const results = testResults(adder, 'file:///Adder.strict', slow);
+		assert.deepStrictEqual(results.map((result) => [result.lineNumber, result.state, result.methodName, result.consoleOutput,
+			result.durationMs, result.expected]), [[1, 1, 'Add', undefined, 0.02, undefined], [2, 2, 'Add', undefined, 300, undefined]]);
+		assert.ok(results[1].message?.startsWith('Test too slow: Adder.Add(2, 2) is 4 in Add at Adder.strict:line 3'));
+		const named = testResults(['Has Boolean', '\t3 is in (1, 2)', '\ttrue'].join('\n'), 'file:///Has.strict', {
+			exitCode: 1, durationMs: 5, output: 'Test too slow: 3 is in (1, 2) in Has at Has.strict:line 2 ' +
+				'(stopped, the tests after it in this process are not judged)\n1 tests failed, 1 too slow, 0 not judged in Has.strict\n' });
+		assert.deepStrictEqual([named[0].methodName, named[0].expression, named[0].lineNumber, named[0].state],
+			['Has', '3 is in (1, 2)', 1, 2]);
+	});
+
+	test('tests after a stopped one are not judged, so they are not passed', () => {
+		const run = { exitCode: 2, durationMs: 400, output: 'Test passed: Adder.Add(1, 2) is 4 in Add at Adder.strict:line 2 (0.02 ms)\n' +
+			'Test too slow: Adder.Add(2, 2) is 4 in Add at Adder.strict:line 3 (stopped, the tests after it in this process are not judged)\n' +
+			'1 tests failed, 1 too slow, 1 not judged in Adder.strict\nTests not judged: 1 in this file, files not tested: 0\n' };
+		assert.strictEqual(crashText(run), undefined);
+		const results = testResults(threeTests, 'file:///Adder.strict', run);
+		assert.deepStrictEqual(results.map((result) => [result.lineNumber, result.state, result.consoleOutput]),
+			[[1, 1, undefined], [2, 2, undefined], [3, 3, undefined]]);
+		assert.strictEqual(results[2].message, 'Not judged: a test stopped before this one');
+	});
+
+	test('a pass line may carry a test count and stored, and both still pass every discovered test', () => {
+		for (const output of ['All tests passed in Adder.strict, 13 tests', 'All tests passed in Adder.strict, 13 tests, stored',
+			'All tests passed in Adder.strict, 1 test, stored', 'All tests passed in Adder.strict, stored',
+			'All tests passed in Examples/Sum.strict, 0 tests']) {
+			const run = { exitCode: 0, durationMs: 1, output };
+			assert.strictEqual(crashText(run), undefined, output);
+			assert.deepStrictEqual(testResults(adder, 'file:///Adder.strict', run).map((result) => [result.state, result.cached]),
+				[[1, true], [1, true]], output);
+		}
+	});
+
+	test('a real strict test pass, with its count, stays a pass when the compiler also prints that it was not rebuilt', () => {
+		const source = ['has queue Texts', 'has spoken Text = ""', 'constant Pair = Announcer(("a", "b"))', 'Advance Announcer',
+			'\tPair.Advance.spoken is "a"', '\tPair.Advance.queue.Length is 1', '\tAnnouncer(queue - queue.First, queue.First)',
+			'to Text', '\tPair.Advance to Text is "a, 1 queued"', '\tspoken + ", " + queue.Length + " queued"'].join('\n');
+		const output = 'strict.exe is older than Strict sources, not rebuilt while obj/Strict.hold exists\n' +
+			'Test passed: Pair.Advance.spoken is "a" in Advance at Examples/Announcer.strict:line 5 (0.17 ms)\n' +
+			'Test passed: Pair.Advance.queue.Length is 1 in Advance at Examples/Announcer.strict:line 6 (0.05 ms)\n' +
+			'Test passed: Pair.Advance to Text is "a, 1 queued" in to at Examples/Announcer.strict:line 9 (0.04 ms)\n' +
+			'All tests passed in Examples/Announcer.strict, 3 tests\n';
+		const run = { exitCode: 0, durationMs: 20, output };
+		assert.strictEqual(crashText(run), undefined);
+		const results = testResults(source, 'file:///Announcer.strict', run);
+		assert.deepStrictEqual(results.map((result) => [result.lineNumber, result.state, result.methodName, result.message]),
+			[[4, 1, 'Advance', undefined], [5, 1, 'Advance', undefined], [8, 1, 'to', undefined]]);
+	});
+
 	test('testResults report only the lines Strict printed, a line it did not print is no test', () => {
 		const results = testResults(adder, 'file:///Adder.strict', {
 			exitCode: 0, durationMs: 30,
@@ -271,6 +325,9 @@ suite('native compiler', () => {
 		assert.strictEqual(crashText({ exitCode: 1, durationMs: 9, output: 'Unsupported native call DefaultProbe.Run\n' }),
 			'Unsupported native call DefaultProbe.Run\nStrict crashed with exit code 1');
 		assert.strictEqual(crashText({ exitCode: 0, durationMs: 9, output: 'All tests passed in A.strict' }), undefined);
+		assert.strictEqual(crashText({ exitCode: 0, durationMs: 9, output: 'All tests passed in A.strict, 13 tests, stored' }), undefined);
+		assert.strictEqual(crashText({ exitCode: 1, durationMs: 9,
+			output: '0 tests failed, 1 too slow, 0 not judged in A.strict' }), undefined);
 		assert.strictEqual(crashText({ exitCode: 1, durationMs: 9, output: 'Error: ResultMustBeUsed: a.Stop in Queue.strict:line 66, ' +
 			'use the value\n\tat ErrorScope.Used in Bytecode/ErrorScope.strict:line 71\n\t... (skipped 12 lines)\n' +
 			'\tat Strict.Ran in Cli/Strict.strict:line 82\n' }), 'Error: ResultMustBeUsed: a.Stop in Queue.strict:line 66, use the value');
@@ -283,6 +340,13 @@ suite('native compiler', () => {
 		assert.deepStrictEqual(crashLocation('Error: ResultMustBeUsed: a.Stop in Examples/Other.strict:line 2, use the value',
 			'C:\\Strict'), { file: path.resolve('C:\\Strict', 'Examples', 'Other.strict'), line: 1 });
 		assert.strictEqual(crashLocation('Strict crashed with exit code 1', 'C:\\Strict'), undefined);
+		assert.deepStrictEqual(crashLocation('Examples/Empty.strict:line 1: SourceIsEmpty: the file has no code, is it being written?',
+			'C:\\Strict'), { file: path.resolve('C:\\Strict', 'Examples', 'Empty.strict'), line: 0 });
+		assert.deepStrictEqual(crashLocation('Examples/Bag.strict:line 4: OperatorNeedsOneMember: prices is a Number, length',
+			'C:\\Strict'), { file: path.resolve('C:\\Strict', 'Examples', 'Bag.strict'), line: 3 });
+		const located = crashText({ exitCode: 1, durationMs: 4,
+			output: 'Examples/Empty.strict:line 1: SourceIsEmpty: the file has no code, is it being written?\n' });
+		assert.strictEqual(located, 'Examples/Empty.strict:line 1: SourceIsEmpty: the file has no code, is it being written?');
 	});
 
 	test('focusedQueue starts the file in front of the user and the check of its folder first, only them while it is red', () => {
@@ -307,11 +371,21 @@ suite('native compiler', () => {
 		const issues = checkIssues([
 			'Examples\\Bad.strict:line 4: ExtraWhitespacesFoundAtBeginningOfLine: indent with tabs',
 			'Examples/Bad.strict:line 1: UnusedMemberMustBeRemoved: width',
-			'Validation issues: 2'
+			'Examples/Bag.strict:line 5: MemberNeedsInstance: numbers',
+			'Examples/Bag.strict:line 6: ArgumentMustNotBeChangedInItsCall: Show(tal, tal.Note(5))',
+			'Examples/Bag.strict:line 7: ChangingCallNeedsConcreteType: shape.Move(5)',
+			'Examples/Bag.strict:line 8: AmbiguousName: Count is a method and a type',
+			'Examples/Bag.strict:line 9: ParameterHidesMemberUseDifferentName: value',
+			'Validation issues: 7'
 		].join('\n'), 'C:\\Strict');
 		assert.deepStrictEqual(issues.map((issue) => [issue.line, issue.rule, issue.target]), [
 			[3, 'ExtraWhitespacesFoundAtBeginningOfLine', 'indent with tabs'],
-			[0, 'UnusedMemberMustBeRemoved', 'width']
+			[0, 'UnusedMemberMustBeRemoved', 'width'],
+			[4, 'MemberNeedsInstance', 'numbers'],
+			[5, 'ArgumentMustNotBeChangedInItsCall', 'Show(tal, tal.Note(5))'],
+			[6, 'ChangingCallNeedsConcreteType', 'shape.Move(5)'],
+			[7, 'AmbiguousName', 'Count is a method and a type'],
+			[8, 'ParameterHidesMemberUseDifferentName', 'value']
 		]);
 		assert.strictEqual(issues[0].file, path.resolve('C:\\Strict', 'Examples', 'Bad.strict'));
 	});

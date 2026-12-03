@@ -148,7 +148,7 @@ export class DecorationController {
 					}
 					continue;
 				}
-				if (mark.value?.hits === 0) {
+				if (mark.value?.hits === 0 || mark.open && !mark.failed) {
 					statusHover.push(item);
 					continue;
 				}
@@ -205,12 +205,14 @@ export function slowTestMilliseconds(): number {
 /** A failure or slowdown after line, else a small faint hint: the time of a method's tests or how often line ran. */
 function inlineText(mark: LineCoverageMark, line: string): DecorationOptions['renderOptions'] {
 	const failure = formatInlineFailure(mark);
-	const isFresh = mark.kind === 'status' && !mark.failed && !mark.tests.some((test) => test.cached);
+	const openText = !failure && mark.open && !mark.failed
+		? (mark.message?.startsWith('Test too slow') ? 'too slow' : 'not judged') : undefined;
+	const isFresh = mark.kind === 'status' && !mark.failed && !mark.open && !mark.tests.some((test) => test.cached);
 	const slow = (isFresh ? testRule(line.trim(), mark.durationMs) : undefined) ?? formatInlineSlow(mark, slowTestMilliseconds());
 	const hint = mark.kind === 'status' ? formatDuration(mark.durationMs) : mark.value && formatInlineValue(mark.value, line);
 	const margin = '0 0 0 2ch';
-	return failure ?? slow ? { after: { contentText: failure ?? slow, margin, color: failure ? '#a9a9a9'
-		: new ThemeColor('editorWarning.foreground') } }
+	return failure ?? openText ?? slow ? { after: { contentText: failure ?? openText ?? slow, margin,
+		color: failure || openText ? '#a9a9a9' : new ThemeColor('editorWarning.foreground') } }
 		: hint ? { after: { contentText: hint, margin, color: new ThemeColor('editorCodeLens.foreground'),
 			textDecoration: 'none; font-size: 0.85em; opacity: 0.6' } } : undefined;
 }

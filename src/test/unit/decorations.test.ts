@@ -6,6 +6,22 @@ import {
 import { discoverStrictTests } from '../../scrunchDiscover';
 
 suite('decorations', () => {
+	test('a too slow line and a test that was not judged are neither a pass nor a failure', () => {
+		const methods = discoverStrictTests(['Add(first Number, second Number) Number', '\tAdder.Add(1, 2) is 4',
+			'\tAdder.Add(2, 2) is 4', '\tAdder.Add(3, 2) is 4', '\tfirst + second'].join('\n'));
+		const results = new Map<number, { lineNumber: number; state: number; methodName: string; message?: string }>([
+			[1, { lineNumber: 1, state: 1, methodName: 'Add' }],
+			[2, { lineNumber: 2, state: 2, methodName: 'Add', message: 'Test too slow: Adder.Add(2, 2) is 4' }],
+			[3, { lineNumber: 3, state: 3, methodName: 'Add', message: 'Not judged: a test stopped before this one' }]
+		]);
+		const marks = lineCoverageMarks(methods, results, new Set());
+		const at = (line: number) => marks.find((mark) => mark.lineNumber === line && mark.kind === 'test');
+		assert.deepStrictEqual([at(1)?.failed, at(1)?.open, at(2)?.failed, at(2)?.open, at(3)?.failed, at(3)?.open],
+			[false, false, false, true, false, true]);
+		assert.ok(formatCoverageHover(at(2)!).includes('Test too slow'));
+		assert.strictEqual(marks.find((mark) => mark.kind === 'status')?.open, true);
+	});
+
 	test('coverage hover is duration, not a run-tests prompt', () => {
 		const mark: LineCoverageMark = {
 			lineNumber: 2,

@@ -17,6 +17,8 @@ export type LineCoverageMark = {
 	message?: string;
 	/** The line of the method a failed test crashed in, shown with a big X and its error. */
 	crashed?: boolean;
+	/** Too slow or not judged: neither a pass nor a failure. */
+	open?: boolean;
 	/** Hit count and assigned value of the line in the last values run. */
 	value?: LineValue;
 };
@@ -105,23 +107,26 @@ export function lineCoverageMarks(
 		const failed = (manual ? manual.state === 0 : tests.some((test) => test.state === 0)) ||
 			errorLines.has(method.lineNumber);
 		const covering = manual ? [manual] : tests;
+		const unsettled = (items: TestRunnerNotification[]) => items.some((test) => test.state !== 0 && test.state !== 1);
 		paint(marks, method.lineNumber, 'status', covering, failed, {
 			durationMs: totalDuration(covering),
 			callCount: covering.length,
-			message: covering.find((item) => item.message)?.message
+			message: covering.find((item) => item.message)?.message,
+			open: !failed && unsettled(covering)
 		});
 		for (const test of method.tests) {
 			const own = results.get(test.lineNumber);
 			const lineTests = own ? [own] : tests;
 			const discrepancy = own ? discrepancyOf(own) : undefined;
-			paint(marks, test.lineNumber, 'test', lineTests,
-				(own ? own.state === 0 : failed) || errorLines.has(test.lineNumber), {
-					durationMs: own?.durationMs ?? totalDuration(lineTests),
-					previousMs: own?.previousMs,
-					expected: discrepancy?.expected,
-					actual: discrepancy?.actual,
-					message: own?.message
-				});
+			const lineFailed = (own ? own.state === 0 : failed) || errorLines.has(test.lineNumber);
+			paint(marks, test.lineNumber, 'test', lineTests, lineFailed, {
+				durationMs: own?.durationMs ?? totalDuration(lineTests),
+				previousMs: own?.previousMs,
+				expected: discrepancy?.expected,
+				actual: discrepancy?.actual,
+				message: own?.message,
+				open: !lineFailed && (own ? own.state !== 1 : unsettled(lineTests))
+			});
 		}
 		const crash = crashOf(method, covering);
 		const traced = method.implementation.map((line) => values?.get(line.lineNumber)).find((value) => value !== undefined);
@@ -131,10 +136,12 @@ export function lineCoverageMarks(
 			const isError = errorLines.has(line.lineNumber) || crash.lines.has(line.lineNumber);
 			const error = crash.errors.get(line.lineNumber);
 			if (value || isError || (count ? count.executions !== 0 : line.lineNumber <= crash.reach)) {
-				paint(marks, line.lineNumber, 'coverage', covering, isError || failed, {
+				const lineFailed = isError || failed;
+				paint(marks, line.lineNumber, 'coverage', covering, lineFailed, {
 					...value ? { value } : {},
 					...count ? { durationMs: count.ms, count } : { durationMs: totalDuration(covering), callCount: covering.length },
-					...error === undefined ? {} : { crashed: true, message: error }
+					...error === undefined ? {} : { crashed: true, message: error },
+					open: !lineFailed && unsettled(covering)
 				});
 			}
 		}
@@ -165,7 +172,7 @@ export function formatCoverageHover(mark: LineCoverageMark): string {
 	const failure = formatInlineFailure(mark);
 	if (failure) {
 		lines.push(failure);
-	} else if (mark.failed && mark.message) {
+	} else if ((mark.failed || mark.open) && mark.message) {
 		lines.push(mark.message.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('at ')).join('\n'));
 	}
 	return lines.join('\n');
@@ -330,7 +337,7 @@ function crashOf(method: DiscoveredMethod, tests: TestRunnerNotification[]):
 		if (stack.length > 0) {
 			errors.set(stack[0], test.actual ?? test.message ?? 'failed');
 		}
-		reach = Math.max(reach, stack.length > 0 ? Math.max(...stack) : test.state !== 0 || test.actual !== undefined ? Infinity : -1);
+		reach = Math.max(reach, stack.length > 0 ? Math.max(...stack) : test.state === 1 || test.actual !== undefined ? Infinity : -1);
 	}
 	return { lines, errors, reach };
 }
@@ -383,6 +390,7 @@ function paint(
 	existing.actual = extra.actual ?? existing.actual;
 	existing.message = extra.message ?? existing.message;
 	existing.crashed = extra.crashed ?? existing.crashed;
+	existing.open = existing.open || extra.open;
 	for (const test of tests) {
 		if (!existing.tests.some((item) => item.lineNumber === test.lineNumber &&
 			item.expression === test.expression)) {

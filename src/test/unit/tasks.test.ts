@@ -109,5 +109,13 @@ suite('tasks', () => {
 		assert.deepStrictEqual(problem('\tat Character.from in Character.strict:line 10'), ['Character.strict', 10, 'at Character.from']);
 		assert.strictEqual(problem('Test passed: Adder(1, 2).Add is 3 in Add at Examples/Adder.strict:line 4 (0.02 ms)'), null);
 		assert.strictEqual(problem('1 tests failed in Examples/Adder.strict'), null);
+		assert.strictEqual(problem('Test too slow: Adder(1, 2).Add is 4 in Add at Examples/Adder.strict:line 4 (300 ms)'), null);
+		assert.strictEqual(problem('Test too slow: 3 is in (1, 2) in Has at Has.strict:line 3 (stopped, the tests after it in this process are not judged)'), null);
+		assert.strictEqual(problem('0 tests failed, 1 too slow, 0 not judged in Examples/Adder.strict'), null);
+		assert.strictEqual(problem('All tests passed in Adder.strict, 13 tests, stored'), null);
+		assert.deepStrictEqual(problem('Examples/Bag.strict:line 4: OperatorNeedsOneMember: prices is a Number'),
+			['Examples/Bag.strict', 4, 'OperatorNeedsOneMember: prices is a Number']);
+		assert.deepStrictEqual(problem('Examples/Empty.strict:line 1: SourceIsEmpty: the file has no code, is it being written?'),
+			['Examples/Empty.strict', 1, 'SourceIsEmpty: the file has no code, is it being written?']);
 	});
 });

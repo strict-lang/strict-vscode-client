@@ -271,7 +271,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			}
 			if (!saved || saved.stamp !== (saved.run.exitCode === 0 ? stamp : this.failedStamp(root, projectOf(file)))) { return true; }
 			const results = testResults(readText(file), vscode.Uri.file(file).toString(), saved.run).map((result) => ({ ...result, cached: true }));
-			this.outcomes.set(file, results.every((result) => result.state !== 0));
+			this.outcomes.set(file, results.every((result) => result.state === 1));
 			if (!this.outcomes.get(file)) {
 				this.retests.add(file);
 			}
@@ -524,7 +524,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			output.appendLine(`${file}: ${crash}`);
 		}
 		const notifications = testResults(source, uri.toString(), result);
-		const isPassed = !crash && notifications.every((notification) => notification.state !== 0);
+		const isPassed = !crash && notifications.every((notification) => notification.state === 1);
 		this.outcomes.set(file, isPassed);
 		if (isPassed || isFocused) {
 			this.retests.delete(file);

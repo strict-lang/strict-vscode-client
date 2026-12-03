@@ -1,5 +1,6 @@
 export type TestRunnerNotification = {
 	lineNumber: number;
+	/** 0 failed, 1 passed, 2 too slow, 3 not judged. Too slow and not judged are neither passed nor failed. */
 	state: number;
 	uri?: string;
 	expression?: string;
@@ -53,9 +54,10 @@ export function formatDuration(durationMs: number | undefined): string | undefin
 	return `${(durationMs / 1000).toFixed(1)}s`;
 }
 
-/** One line per method shown after its header in the editor, a cached result has no time. */
-export function methodLine(failed: boolean, durationMs: number | undefined): string {
-	return `${failed ? '✗' : '✓'} ${formatDuration(durationMs) ?? 'cached'}`;
+/** One line per method shown after its header in the editor, a cached result has no time. A test that is neither passed nor
+ * failed (too slow, or not judged) gets neither mark. */
+export function methodLine(failed: boolean, durationMs: number | undefined, open = false): string {
+	return `${open ? '~' : failed ? '✗' : '✓'} ${formatDuration(durationMs) ?? 'cached'}`;
 }
 
 export function parseStackFrames(text: string | undefined): StackFrame[] {

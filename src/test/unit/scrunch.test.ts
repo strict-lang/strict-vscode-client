@@ -323,7 +323,8 @@ suite('scrunch format', () => {
 	});
 
 	test('methodLine shows how a method did and its time', () => {
-		assert.deepStrictEqual([methodLine(false, 0.3), methodLine(true, undefined)], ['✓ 0.3ms', '✗ cached']);
+		assert.deepStrictEqual([methodLine(false, 0.3), methodLine(true, undefined), methodLine(false, 300, true)],
+			['✓ 0.3ms', '✗ cached', '~ 300ms']);
 	});
 
 	test('formatMethodOutput shows console text when the test printed something', () => {

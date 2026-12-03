@@ -177,10 +177,13 @@ export class ScrunchController implements Disposable {
 	private updateStatus(): void {
 		const all = [...this.results.values()].flatMap((byLine) => [...byLine.values()]).filter((result) => result.expression);
 		const failed = all.filter((result) => result.state === 0).length;
+		const open = all.filter((result) => result.state !== 0 && result.state !== 1).length;
 		const slow = all.filter((result) => isSlow(result, slowTestMilliseconds())).length;
-		this.status.text = `${this.busyFiles > 0 ? '$(sync~spin)' : '$(beaker)'} ${all.length - failed}` +
-			`${failed > 0 ? ` $(error) ${failed}` : ''}${slow > 0 ? ` $(watch) ${slow}` : ''}`;
-		this.status.tooltip = new MarkdownString(`SCrunch: ${all.length - failed} tests passed, ${failed} failed, ${slow} slow ` +
+		this.status.text = `${this.busyFiles > 0 ? '$(sync~spin)' : '$(beaker)'} ${all.length - failed - open}` +
+			`${failed > 0 ? ` $(error) ${failed}` : ''}${open > 0 ? ` $(warning) ${open}` : ''}` +
+			`${slow > 0 ? ` $(watch) ${slow}` : ''}`;
+		this.status.tooltip = new MarkdownString(`SCrunch: ${all.length - failed - open} tests passed, ${failed} failed, ` +
+			`${open} too slow or not judged, ${slow} slow ` +
 			`(from ${slowTestMilliseconds()} ms on)${this.busyFiles > 0 ? `, testing ${this.busyFiles} types` : ''}\n\n` +
 			'[Show Testing view](command:workbench.view.testing.focus) · ' +
 			'[Show slowest tests](command:strict-vscode-client.scrunch.slowestTests)');
@@ -198,7 +201,7 @@ export class ScrunchController implements Disposable {
 
 	/** Every failed test of the last runs with its file and line. */
 	public failedTests(): Problem[] {
-		return [...this.results.values()].flatMap((byLine) => [...byLine.values()]).filter((result) => result.state === 0 && result.uri)
+		return [...this.results.values()].flatMap((byLine) => [...byLine.values()]).filter((result) => result.state !== 1 && result.uri)
 			.map((result) => ({ file: Uri.parse(result.uri!).fsPath, line: result.lineNumber, message: result.message ?? 'failed',
 				kind: 'test' as const }));
 	}
@@ -518,9 +521,11 @@ export class ScrunchController implements Disposable {
 		summary: MethodSummary,
 		printed?: Set<string>
 	): void {
+		const open = summary.messages.filter((item) => item.state !== 0 && item.state !== 1);
 		methodItem.description = summary.failed
 			? formatErrorSummary(summary.messages.find((item) => item.state === 0)?.message)
-			: summary.cached ? 'cached' : undefined;
+			: open.length > 0 ? (open.some((item) => item.state === 2) ? 'too slow' : 'not judged')
+				: summary.cached ? 'cached' : undefined;
 		const durationMs = summary.hasDuration ? summary.duration : undefined;
 		this.appendMethodOutput(run, methodItem, summary,
 			printed && unprintedOutput(methodOutput(summary), keyOf(uri), printed, this.where(uri)));
@@ -529,6 +534,10 @@ export class ScrunchController implements Disposable {
 		if (summary.failed) {
 			run.failed(methodItem, summary.messages.filter((item) => item.state === 0).map((item) => this.toMessage(uri, item)),
 				durationMs);
+			return;
+		}
+		if (open.length > 0) {
+			run.errored(methodItem, open.map((item) => this.toMessage(uri, item)), durationMs);
 			return;
 		}
 		run.passed(methodItem, durationMs);
@@ -540,7 +549,8 @@ export class ScrunchController implements Disposable {
 		if (!output) {
 			return;
 		}
-		const text = [methodLine(summary.failed, summary.hasDuration ? summary.duration : undefined), output]
+		const open = !summary.failed && summary.messages.some((item) => item.state !== 0 && item.state !== 1);
+		const text = [methodLine(summary.failed, summary.hasDuration ? summary.duration : undefined, open), output]
 			.filter(Boolean).join('\n');
 		run.appendOutput(text.replace(/\n/g, '\r\n') + '\r\n', undefined, item);
 	}
@@ -778,14 +788,20 @@ export class ScrunchController implements Disposable {
 			cached: all.every((message) => Boolean(message.cached)),
 			messages: all
 		};
+		const unsettled = all.filter((message) => message.state !== 0 && message.state !== 1);
 		item.description = summary.failed
 			? formatErrorSummary(primary.message)
-			: undefined;
+			: unsettled.length > 0 ? (unsettled.some((message) => message.state === 2) ? 'too slow' : 'not judged')
+				: undefined;
 		this.appendMethodOutput(run, item, summary, formatMethodOutput(methodOutput(summary), this.where(uri)));
 		const durationMs = summary.hasDuration ? summary.duration : undefined;
 		if (summary.failed) {
 			const failed = all.filter((message) => message.state === 0);
 			run.failed(item, failed.map((message) => this.toMessage(uri, message)), durationMs);
+			return;
+		}
+		if (unsettled.length > 0) {
+			run.errored(item, unsettled.map((message) => this.toMessage(uri, message)), durationMs);
 			return;
 		}
 		run.passed(item, durationMs);
@@ -953,7 +969,7 @@ function testPick(test: TestRunnerNotification): QuickPickItem & { test: TestRun
 	const duration = `${formatDuration(test.durationMs) ?? ''}${test.cached ? ' cached' : ''}`.trim() || undefined;
 	return {
 		label: test.expression || `line ${test.lineNumber + 1}`,
-		description: test.state === 0 ? 'failed' : 'passed',
+		description: test.state === 0 ? 'failed' : test.state === 1 ? 'passed' : test.state === 2 ? 'too slow' : 'not judged',
 		detail: duration,
 		test
 	};
