@@ -1,0 +1,1126 @@
+{
+  "fileTypes": [
+    "strict"
+  ],
+  "name": "strict",
+  "patterns": [
+    {
+      "include": "#main"
+    }
+  ],
+  "scopeName": "source.strict",
+  "repository": {
+    "main": {
+      "patterns": [
+        {
+          "include": "#TopLevelDeclarations"
+        },
+        {
+          "include": "#FieldDeclaration"
+        },
+        {
+          "include": "#Code"
+        },
+        {
+          "match": "([^\\s])",
+          "name": "invalid.strict"
+        }
+      ]
+    },
+    "Assignment": {
+      "patterns": [
+        {
+          "match": "([a-zA-Z]+[a-zA-Z0-9_]*)(\\s*)(\\=)",
+          "captures": {
+            "1": {
+              "name": "variable.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "punctuation.strict"
+            }
+          }
+        }
+      ]
+    },
+    "ClassSpecific": {
+      "patterns": [
+        {
+          "match": "(?<=\\s)(slow|native)$",
+          "name": "keyword.other.strict"
+        },
+        {
+          "match": "(Any|any|(Mutable)(\\([^\\)]*\\))?)",
+          "name": "keyword.other.strict"
+        },
+        {
+          "match": "(implement)(\\s+)([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            }
+          }
+        },
+        {
+          "match": "(generic)(\\s+)([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)(\\s+)(is)(\\s+)([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "keyword.declaration.strict"
+            },
+            "6": {
+              "name": "none.strict"
+            },
+            "7": {
+              "name": "entity.name.type.strict"
+            }
+          }
+        },
+        {
+          "match": "(generic)(\\s+)([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            }
+          }
+        }
+      ]
+    },
+    "Code": {
+      "patterns": [
+        {
+          "include": "#Statements"
+        },
+        {
+          "include": "#Expressions"
+        }
+      ]
+    },
+    "CreateExpression": {
+      "patterns": [
+        {
+          "begin": "(create)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)(\\s*)(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            },
+            "4": {
+              "name": "punctuation.strict"
+            },
+            "5": {
+              "name": "punctuation.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#CreateExpression__1"
+            }
+          ],
+          "end": "(\\))",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            }
+          }
+        }
+      ]
+    },
+    "CreateExpression__1": {
+      "patterns": [
+        {
+          "match": "([a-zA-Z]+[a-zA-Z0-9_]*)(\\s*)(\\:)",
+          "captures": {
+            "1": {
+              "name": "entity.other.attribute-name.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "include": "#main"
+        },
+        {
+          "match": "(,)",
+          "name": "punctuation.strict"
+        }
+      ]
+    },
+    "ExpressionList": {
+      "patterns": [
+        {
+          "begin": "(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#ExpressionList__1"
+            }
+          ],
+          "end": "(\\))",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            }
+          }
+        }
+      ]
+    },
+    "ExpressionList__1": {
+      "patterns": [
+        {
+          "include": "#Expressions"
+        },
+        {
+          "include": "#ExpressionList"
+        },
+        {
+          "match": "(,)",
+          "name": "punctuation.strict"
+        }
+      ]
+    },
+    "Expressions": {
+      "patterns": [
+        {
+          "include": "#MutableOrConstant"
+        },
+        {
+          "include": "#CreateExpression"
+        },
+        {
+          "include": "#Keyword"
+        },
+        {
+          "match": "(Any|any|(Mutable)(\\([^\\)]*\\))?)",
+          "name": "keyword.other.strict"
+        },
+        {
+          "include": "#MethodCall"
+        },
+        {
+          "match": "([a-zA-Z]+[a-zA-Z0-9_]*)(\\s+)(\\:)",
+          "captures": {
+            "1": {
+              "name": "variable.other.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "match": "(\\.)([a-zA-Z]+[a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.strict"
+            },
+            "2": {
+              "name": "variable.other.member.strict"
+            }
+          }
+        },
+        {
+          "include": "#ExpressionList"
+        },
+        {
+          "include": "#Operator"
+        },
+        {
+          "include": "#Assignment"
+        },
+        {
+          "match": "([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)(\\s+)(=)",
+          "captures": {
+            "1": {
+              "name": "entity.name.type.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "variable.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "include": "#Identifier"
+        },
+        {
+          "include": "#NumberLiteral"
+        },
+        {
+          "include": "#TextLiteral"
+        }
+      ]
+    },
+    "FactoryDeclaration": {
+      "patterns": [
+        {
+          "begin": "(factory)(\\s*)([a-zA-Z]*[a-zA-Z0-9_]*)(\\s*)(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.function.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "punctuation.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#FactoryDeclaration__1"
+            }
+          ],
+          "end": "(\\))",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "match": "(factory)(\\s+)(?:([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)?)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "entity.name.function.strict"
+            }
+          }
+        },
+        {
+          "match": "(factory)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.function.strict"
+            }
+          }
+        }
+      ]
+    },
+    "FactoryDeclaration__1": {
+      "patterns": [
+        {
+          "include": "#ParameterList"
+        }
+      ]
+    },
+    "FieldDeclaration": {
+      "patterns": [
+        {
+          "match": "([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.type.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "variable.other.member.strict"
+            }
+          }
+        }
+      ]
+    },
+    "ForEachLoop": {
+      "patterns": [
+        {
+          "begin": "(for)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)(\\s+)(in)(\\s+)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "variable.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "keyword.control.strict"
+            },
+            "6": {
+              "name": "none.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#ForEachLoop__1"
+            }
+          ],
+          "end": "(^)",
+          "endCaptures": {
+            "1": {
+              "name": "keyword.control.strict"
+            }
+          }
+        }
+      ]
+    },
+    "ForEachLoop__1": {
+      "patterns": [
+        {
+          "include": "#Code"
+        }
+      ]
+    },
+    "FromToLoop": {
+      "patterns": [
+        {
+          "begin": "(for)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)(\\s+)(from)(\\s+)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "variable.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "keyword.control.strict"
+            },
+            "6": {
+              "name": "none.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#FromToLoop__1"
+            }
+          ],
+          "end": "(^)",
+          "endCaptures": {
+            "1": {
+              "name": "keyword.control.strict"
+            }
+          }
+        }
+      ]
+    },
+    "FromToLoop__1": {
+      "patterns": [
+        {
+          "include": "#Code"
+        }
+      ]
+    },
+    "Identifier": {
+      "patterns": [
+        {
+          "match": "(Any|any|(Mutable)(\\([^\\)]*\\))?)",
+          "name": "keyword.other.strict"
+        },
+        {
+          "match": "((None|Any|Boolean|Booleans|Number|Numbers|Character|Characters|HashCode|Range|Ranges|Text|Texts|Error|Errors|ErrorWithValue|ErrorWithValues|Iterator|Iterators|List|Lists|Type|Types|Method|Methods|Logger|App|System|File|Files|Directory|Directories|TextWriter|TextReader|Stacktrace|Stacktraces|Name|Names|Dictionary|Dictionaries)(?!([a-zA-Z]+[a-zA-Z0-9_]*)))",
+          "name": "entity.name.type.strict"
+        },
+        {
+          "match": "(true|false|generic|iterator|elements|value|index|logger|other|outer)",
+          "name": "variable.language.strict"
+        },
+        {
+          "match": "([a-zA-Z][a-zA-Z0-9]*)",
+          "name": "variable.strict"
+        }
+      ]
+    },
+    "Keyword": {
+      "patterns": [
+        {
+          "match": "(mutable)(?!([a-zA-Z]+[a-zA-Z0-9_]*))",
+          "name": "keyword.other.strict"
+        },
+        {
+          "match": "((if|for|from|return)(?!([a-zA-Z]+[a-zA-Z0-9_]*)))",
+          "name": "keyword.control.strict"
+        },
+        {
+          "match": "(then|else)(?![a-zA-Z0-9_])",
+          "name": "keyword.control.conditional.$1.strict"
+        },
+        {
+          "match": "((has|constant|with)(?!([a-zA-Z]+[a-zA-Z0-9_]*)))",
+          "name": "keyword.other.strict"
+        }
+      ]
+    },
+    "Loops": {
+      "patterns": [
+        {
+          "include": "#ForEachLoop"
+        },
+        {
+          "include": "#FromToLoop"
+        }
+      ]
+    },
+    "MethodCall": {
+      "patterns": [
+        {
+          "match": "(\\s+)(Mutable|Mutables)(\\s*)(\\()",
+          "captures": {
+            "1": {
+              "name": "none.strict"
+            },
+            "2": {
+              "name": "keyword.other.strict"
+            },
+            "3": {
+              "name": "none.strict"
+            },
+            "4": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "match": "(Mutable)(\\([^\\)]*\\))",
+          "captures": {
+            "1": {
+              "name": "keyword.other.strict"
+            },
+            "2": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "match": "(Any|any|(Mutable)(\\([^\\)]*\\))?)",
+          "name": "keyword.other.strict"
+        },
+        {
+          "begin": "(\\b(?:from|to|is|in|get)\\b)(\\s*)(\\<[^>]*\\>)?(\\s*)(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.operator.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "punctuation.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#MethodCall__1"
+            }
+          ],
+          "end": "(\\))",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "begin": "(\\.)([a-zA-Z]+[a-zA-Z0-9_]*)(\\s*)(\\<[^>]*\\>)?(\\s*)(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            },
+            "2": {
+              "name": "entity.name.function.strict"
+            },
+            "3": {
+              "name": "none.strict"
+            },
+            "4": {
+              "name": "entity.name.type.strict"
+            },
+            "5": {
+              "name": "none.strict"
+            },
+            "6": {
+              "name": "punctuation.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#MethodCall__2"
+            }
+          ],
+          "end": "(\\))",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "begin": "([a-zA-Z]+[a-zA-Z0-9_]*)(\\s*)(\\<[^>]*\\>)?(\\s*)(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.name.function.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "punctuation.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#MethodCall__3"
+            }
+          ],
+          "end": "(\\))",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            }
+          }
+        }
+      ]
+    },
+    "MethodCall__1": {
+      "patterns": [
+        {
+          "include": "#main"
+        },
+        {
+          "match": "(,)",
+          "name": "punctuation.strict"
+        }
+      ]
+    },
+    "MethodCall__2": {
+      "patterns": [
+        {
+          "include": "#main"
+        },
+        {
+          "match": "(,)",
+          "name": "punctuation.strict"
+        }
+      ]
+    },
+    "MethodCall__3": {
+      "patterns": [
+        {
+          "include": "#main"
+        },
+        {
+          "match": "(,)",
+          "name": "punctuation.strict"
+        }
+      ]
+    },
+    "MethodDeclaration": {
+      "patterns": [
+        {
+          "match": "(Any|any|(Mutable)(\\([^\\)]*\\))?)",
+          "name": "keyword.other.strict"
+        },
+        {
+          "begin": "(method)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)(\\s*)(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.function.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "punctuation.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#MethodDeclaration__1"
+            }
+          ],
+          "end": "(\\))",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "begin": "([a-zA-Z]+[a-zA-Z0-9_]*)(\\s*)(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.name.function.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "punctuation.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#ParameterList"
+            }
+          ],
+          "end": "(\\))(\\s+)?([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)?",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            }
+          }
+        },
+        {
+          "match": "([a-zA-Z]+[a-zA-Z0-9_]*)(\\s+)([A-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            }
+          }
+        },
+        {
+          "match": "(to)(\\s+)([A-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            }
+          }
+        },
+        {
+          "match": "(returns)(\\s*)([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            }
+          }
+        },
+        {
+          "match": "(method)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.function.strict"
+            }
+          }
+        }
+      ]
+    },
+    "MethodDeclaration__1": {
+      "patterns": [
+        {
+          "include": "#ParameterList"
+        }
+      ]
+    },
+    "MethodDeclaration__2": {
+      "patterns": [
+        {
+          "include": "#ParameterList"
+        }
+      ]
+    },
+    "MutableOrConstant": {
+      "patterns": [
+        {
+          "match": "(mutable)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)(\\s+)(\\=)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "variable.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "match": "(constant)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)(\\s+)(\\=)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "variable.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "punctuation.strict"
+            }
+          }
+        },
+        {
+          "match": "(has)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)(\\s+)([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "variable.strict"
+            },
+            "4": {
+              "name": "none.strict"
+            },
+            "5": {
+              "name": "entity.name.type.strict"
+            }
+          }
+        },
+        {
+          "match": "(has)(\\s+)([a-zA-Z]+[a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "variable.strict"
+            }
+          }
+        },
+        {
+          "match": "(has)",
+          "name": "keyword.declaration.strict"
+        }
+      ]
+    },
+    "NumberLiteral": {
+      "patterns": [
+        {
+          "match": "(\\b\\d+(?:\\.\\d+)?)",
+          "name": "constant.numeric.strict"
+        }
+      ]
+    },
+    "Operator": {
+      "patterns": [
+        {
+          "match": "(<=|>=|<|>|\\b(?:is|in)\\b)",
+          "name": "keyword.operator.comparison.strict"
+        },
+        {
+          "match": "([\\{\\}.\\+\\|\\-\\(\\)\\[\\]\\!\\=\\%\\*\\,\\:\\/\\^]+)",
+          "name": "keyword.operator.strict"
+        },
+        {
+          "match": "\\b(and|or|xor|not)\\b",
+          "name": "keyword.operator.logical.$1.strict"
+        },
+        {
+          "match": "\\bto\\b",
+          "name": "keyword.operator.strict"
+        }
+      ]
+    },
+    "ParameterList": {
+      "patterns": [
+        {
+          "match": "(\\,)",
+          "name": "punctuation.strict"
+        },
+        {
+          "match": "([a-zA-Z]+[a-zA-Z0-9_]*)(\\s+)([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            },
+            "3": {
+              "name": "entity.name.type.strict"
+            }
+          }
+        },
+        {
+          "match": "([a-zA-Z]+[a-zA-Z0-9_]*)",
+          "name": "variable.parameter.strict"
+        }
+      ]
+    },
+    "Statements": {
+      "patterns": [
+        {
+          "include": "#Loops"
+        }
+      ]
+    },
+    "TextLiteral": {
+      "patterns": [
+        {
+          "begin": "(\")",
+          "beginCaptures": {
+            "1": {
+              "name": "string.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#TextLiteral__1"
+            }
+          ],
+          "end": "(\\\")",
+          "endCaptures": {
+            "1": {
+              "name": "string.strict"
+            }
+          }
+        }
+      ]
+    },
+    "TextLiteral__1": {
+      "patterns": [
+        {
+          "match": "(\\$)([a-zA-Z]+[a-zA-Z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "meta.interpolation.strict"
+            },
+            "2": {
+              "name": "meta.interpolation.strict"
+            }
+          }
+        },
+        {
+          "begin": "(\\$)(\\()",
+          "beginCaptures": {
+            "1": {
+              "name": "meta.interpolation.strict"
+            },
+            "2": {
+              "name": "punctuation.section.interpolation.begin.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#TextLiteral__2"
+            }
+          ],
+          "end": "(\\))",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.interpolation.end.strict"
+            }
+          }
+        },
+        {
+          "match": "(\\\\(?:\\\\|\"))",
+          "name": "string.strict"
+        },
+        {
+          "match": "([^\\x22\\x5c])",
+          "name": "string.strict"
+        }
+      ]
+    },
+    "TextLiteral__2": {
+      "patterns": [
+        {
+          "include": "#Expressions"
+        }
+      ]
+    },
+    "Throws": {
+      "patterns": [
+        {
+          "begin": "(throws)(\\s+)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.strict"
+            },
+            "2": {
+              "name": "none.strict"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#Throws__1"
+            }
+          ],
+          "end": "(^(?=.{0,1})(?:|))",
+          "endCaptures": {
+            "1": {
+              "name": "none.strict"
+            }
+          }
+        }
+      ]
+    },
+    "Throws__1": {
+      "patterns": [
+        {
+          "match": "(Any|any|(Mutable)(\\([^\\)]*\\))?)",
+          "name": "keyword.other.strict"
+        },
+        {
+          "match": "([a-zA-Z][a-zA-Z0-9_<>\\[\\]\\?\\(\\),]*)",
+          "name": "entity.name.type.strict"
+        },
+        {
+          "match": "(\\,)",
+          "name": "none.strict"
+        }
+      ]
+    },
+    "TopLevelDeclarations": {
+      "patterns": [
+        {
+          "include": "#ClassSpecific"
+        },
+        {
+          "include": "#MethodDeclaration"
+        },
+        {
+          "include": "#FactoryDeclaration"
+        },
+        {
+          "include": "#Throws"
+        },
+        {
+          "include": "#MutableOrConstant"
+        },
+        {
+          "include": "#Code"
+        }
+      ]
+    }
+  }
+}

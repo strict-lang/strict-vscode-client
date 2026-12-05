@@ -1,0 +1,27 @@
+{
+	"brackets": [
+		["(", ")"],
+		["[", "]"],
+		["{", "}"]
+	],
+	"autoClosingPairs": [
+		{ "open": "(", "close": ")" },
+		{ "open": "[", "close": "]" },
+		{ "open": "{", "close": "}" },
+		{ "open": "\"", "close": "\"", "notIn": ["string"] }
+	],
+	"surroundingPairs": [
+		{ "open": "(", "close": ")" },
+		{ "open": "[", "close": "]" },
+		{ "open": "{", "close": "}" },
+		{ "open": "\"", "close": "\"" }
+	],
+	"indentationRules": {
+		"increaseIndentPattern": "^(?!(has|constant|mutable|implement)\\b)(?![^\\s(]+(\\([^)]*\\))? = )\\S.*$|^\\s+(if|else|for)\\b.*$",
+		"decreaseIndentPattern": "^\\s*(else)\\b.*$"
+	},
+	"wordPattern": "(-?\\d*\\.\\d\\w*)|([^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\-\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)",
+	"folding": {
+		"offSide": true
+	}
+}

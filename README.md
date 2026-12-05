@@ -2,6 +2,8 @@
 
 Edit, test, run and build [Strict](https://strict-lang.org/) programs through native `strict.exe`, written in Strict.
 
+Orca highlights `.strict` files after `orca plugin install orca-plugin` in this repository.
+
 ## Start
 
 Open folder with `.strict` files. **Strict: Get Started** walks through Hello World, tests and native builds.
