@@ -5,21 +5,16 @@ import * as path from 'path';
 import { detectedTasks, nativeGame, runMethods, runTargets, taskCommand } from '../../tasks';
 
 suite('tasks', () => {
-	test('native game runs beside platform content; shared demos stay outside platform packages', () => {
+	test('native game runs where strict build delivers it, beside its source and Content', () => {
 		const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-native-game-'));
 		try {
-			const game = path.join(folder, 'WebWars.strict'), demo = path.join(folder, 'CombatDemo.strict');
+			const game = path.join(folder, 'WebWars.strict');
 			assert.strictEqual(nativeGame(game), undefined);
 			fs.mkdirSync(path.join(folder, 'Content'));
 			if (process.platform !== 'win32') { assert.strictEqual(nativeGame(game), undefined); return; }
-			assert.deepStrictEqual(nativeGame(game), { file: path.join(folder, 'Release/Windows/WebWars.exe'),
-				cwd: path.join(folder, 'Release/Windows') });
-			fs.writeFileSync(path.join(folder, path.basename(folder) + '.strict'), 'Run\n\t0');
-			assert.deepStrictEqual(nativeGame(demo), { file: path.join(folder, 'Release/CombatDemo.exe'),
-				cwd: path.join(folder, 'Release') });
+			assert.deepStrictEqual(nativeGame(game), { file: path.join(folder, 'WebWars.exe'), cwd: folder });
 		} finally { fs.rmSync(folder, { recursive: true, force: true }); }
 	});
-
 
 	test('folder actions prefer its named program and otherwise offer runnable files', () => {
 		const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-programs-'));

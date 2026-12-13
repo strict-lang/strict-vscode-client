@@ -51,12 +51,9 @@ export function runTargets(target: string): string[] {
 		.flatMap((entry) => runTargets(path.join(target, entry.name)));
 }
 
-/** Native games need their release working directory for relative Content paths. */
-export function nativeGame(file: string, isDebug?: boolean): { file: string; cwd: string } | undefined {
-	if (process.platform !== 'win32' || !fs.existsSync(path.join(path.dirname(file), 'Content'))) { return; }
-	const name = path.basename(file, '.strict'), parent = path.dirname(file);
-	const demo = name.endsWith('Demo') && fs.existsSync(path.join(parent, path.basename(parent) + '.strict'));
-	const subfolder = isDebug ? 'Debug' : 'Release';
-	const cwd = path.join(parent, subfolder, ...(demo ? [] : ['Windows']));
-	return { file: path.join(cwd, name + '.exe'), cwd };
+/** Native games run where `strict build` delivers them (BuildOutput.Deliver: beside the source), in that folder for Content. */
+export function nativeGame(file: string): { file: string; cwd: string } | undefined {
+	const cwd = path.dirname(file);
+	if (process.platform !== 'win32' || !fs.existsSync(path.join(cwd, 'Content'))) { return; }
+	return { file: path.join(cwd, path.basename(file, '.strict') + '.exe'), cwd };
 }
