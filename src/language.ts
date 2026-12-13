@@ -9,11 +9,12 @@ import {
 import { registerInsight } from './insight';
 import { calledMethods, expectedType, fits, typeText } from './insightModel';
 import { registerNavigation } from './navigation';
+import { definitionAt } from './navigationModel';
 import { compilerFile, normalizeFsPath, strictDocumentSelector } from './paths';
 import { registerRefactorings } from './refactoringProviders';
 import {
 	callBefore, chainBefore, Entry, keywords, localOf, membersOf, parseType, resolve, Scope, scopeAt,
-	strictFiles, StrictMethod, StrictParameter, StrictType, typeNamed
+	strictFiles, StrictMethod, StrictParameter, StrictType, typeNamed, visibleFrom
 } from './strictIndex';
 
 const rescanMs = 30000;
@@ -73,7 +74,8 @@ export class StrictLanguage implements vscode.Disposable {
 
 	private types(document: vscode.TextDocument): { own: StrictType; types: StrictType[] } {
 		const own = parseType(document.fileName, document.getText());
-		return { own, types: [own, ...this.allTypes().filter((type) => normalizeFsPath(type.file) !== normalizeFsPath(own.file))] };
+		return { own, types: [own, ...visibleFrom(own.file, this.allTypes()).filter((type) =>
+			normalizeFsPath(type.file) !== normalizeFsPath(own.file))] };
 	}
 
 	private parsedType(file: string): StrictType | undefined {
@@ -186,14 +188,12 @@ export class StrictLanguage implements vscode.Disposable {
 		return markdown.value ? new vscode.Hover(markdown, found!.range) : undefined;
 	}
 
-	private definition(document: vscode.TextDocument, position: vscode.Position): vscode.Location[] {
-		const found = this.find(document, position);
-		return [
-			...(found?.line !== undefined && found.line >= 0 ? [new vscode.Location(document.uri, new vscode.Position(found.line, 0))] : []),
-			...(found?.entries ?? []).map((entry) => new vscode.Location(vscode.Uri.file(entry.owner.file),
-				new vscode.Position(entry.method?.line ?? entry.member!.line, 0))),
-			...(found?.type ? [new vscode.Location(vscode.Uri.file(found.type.file), new vscode.Position(0, 0))] : [])
-		];
+	/** One place, so F12 opens it and never lists namesakes, logger goes to the Logger type. */
+	private definition(document: vscode.TextDocument, position: vscode.Position): vscode.Location | undefined {
+		const found = definitionAt({ file: document.fileName, text: document.getText() }, this.allTypes(), position.line,
+			position.character);
+		const logger = found ? undefined : this.find(document, position)?.type;
+		return found ? location(found.file, found.line) : logger && location(logger.file, 0);
 	}
 
 	private signature(document: vscode.TextDocument, position: vscode.Position): vscode.SignatureHelp | undefined {

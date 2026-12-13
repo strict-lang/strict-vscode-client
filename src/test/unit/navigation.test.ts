@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import {
-	callers, calls, Edit, Hit, implementationsOf, nameError, references, renameEdits, Target, targetAt, typeAt
+	callers, calls, definitionAt, Edit, Hit, implementationsOf, nameError, references, renameEdits, Target, targetAt, typeAt
 } from '../../navigationModel';
 import { typeNameFromPath } from '../../scrunchDiscover';
 import { parseType } from '../../strictIndex';
@@ -35,6 +35,29 @@ const renamed = (edits: Edit[], name: string) => source(name).text.split('\n').m
 	.reduce((result, edit) => result.slice(0, edit.character) + edit.text + result.slice(edit.character + edit.length), line));
 const rename = (renamedTarget: Target, name: string) =>
 	renameEdits(renamedTarget, name, references(renamedTarget, sources, types));
+// Namesakes come first, Strict finds the types of the own package before those of other packages.
+const game = [
+	['C:/Arcade/Sound.strict', 'Play(name Text)', '\tSound.Play("a") is not Error', '\tname'],
+	['C:/Engine/Games/Other/Art.strict', 'has colors Number', 'Play(name Text)', '\tArt(1).Play("a") is not Error', '\tcolors'],
+	['C:/Engine/Games/Other/Menu.strict', 'has page Number'],
+	['C:/Engine/Audio/Sound.strict', 'Play(name Text)'],
+	['C:/Engine/Input.strict', 'has buttons Number', 'constant Screen = Screen(1)'],
+	['C:/Engine/Screen.strict', 'has width Number'],
+	['C:/Engine/Audio/Speaker.strict', 'has Sound', 'Play(name Text)', '\tSpeaker.Play("a") is not Error', '\tname'],
+	['C:/Engine/Games/Starfall/Art.strict', 'has sounds Number', 'Play(name Text)', '\tArt(1).Play("a") is not Error', '\tsounds'],
+	['C:/Engine/Games/Starfall/Menu.strict', 'has art Art', 'Opened Menu', '\tMenu(Art(1)).Opened is Menu(Art(1))', '\tvalue'],
+	['C:/Engine/Games/Starfall/Starfall.strict', 'has menu Menu', 'has sound Sound', 'has last Input', 'Run', '\tStarfall(Menu(Art(1))).Run is not Error',
+		'\tmenu.art.Play("Click")', '\tmenu.Opened.art.Play("Again")', '\tsound.Play("Hit")', '\tScreen(5).width']
+].map(([file, ...lines]) => ({ file, text: lines.join('\n') }));
+const gameTypes = game.map((gameSource) => parseType(gameSource.file, gameSource.text));
+const starfall = game[game.length - 1];
+const inStarfall = (line: number, word: string, occurrence = 0) => {
+	const text = starfall.text.split('\n')[line];
+	const character = text.split(word).slice(0, occurrence + 1).join(word).length + 1;
+	return { line, character };
+};
+const places = (found: Array<{ file: string; line: number }>) => found.map((place) =>
+	`${place.file.split('/').slice(-2).join('/')}:${place.line}`);
 
 suite('navigation', () => {
 	test('targetAt takes parameters and locals also where declared, members through receivers, types also from plurals', () => {
@@ -101,12 +124,33 @@ suite('navigation', () => {
 			typeAt(source('Board'), types, 0, 9)].map((type) => type?.name), ['Number', 'Number', 'Number', 'Logger', 'Cell']);
 	});
 
-	test('implementationsOf a trait are the types having it, of a trait method their methods of that name', () => {
+	test('implementationsOf a trait are the types having it, of a trait method their methods of that name, else itself', () => {
 		const implemented = (implementedTarget: Target) => at(implementationsOf(implementedTarget, types));
 		assert.deepStrictEqual(implemented({ name: 'Iterator', owner: iterator, isType: true }), ['Number:0', 'List:0']);
 		assert.deepStrictEqual(implemented({ name: 'iterator', owner: number }), ['Number:0', 'List:0']);
 		assert.deepStrictEqual(implemented(target('Iterator', 2, 0)!), ['List:5']);
-		assert.deepStrictEqual(implemented({ name: 'Number', owner: number, isType: true }), []);
+		assert.deepStrictEqual(implemented({ name: 'Number', owner: number, isType: true }), ['Number:0']);
+	});
+
+	test('definitions follow the real types of members, member chains and return types, never a namesake or a constant of a member type', () => {
+		const defined = (line: number, word: string, occurrence = 0) => {
+			const position = inStarfall(line, word, occurrence);
+			return places([definitionAt(starfall, gameTypes, position.line, position.character)!])[0];
+		};
+		assert.deepStrictEqual([defined(5, 'menu'), defined(5, 'art'), defined(5, 'Play'), defined(6, 'Opened'),
+			defined(6, 'art'), defined(6, 'Play'), defined(0, 'Menu'), defined(7, 'Play'), defined(8, 'Screen')],
+			['Starfall/Starfall.strict:0', 'Starfall/Menu.strict:0', 'Starfall/Art.strict:1', 'Starfall/Menu.strict:1',
+			'Starfall/Menu.strict:0', 'Starfall/Art.strict:1', 'Starfall/Menu.strict:0', 'Audio/Sound.strict:0',
+			'Engine/Screen.strict:0']);
+	});
+
+	test('implementations of a trait method called on a member are the methods of the types having the trait', () => {
+		const implemented = (line: number, word: string) => {
+			const position = inStarfall(line, word);
+			return places(implementationsOf(targetAt(starfall, gameTypes, position.line, position.character)!, gameTypes));
+		};
+		assert.deepStrictEqual([implemented(7, 'Play'), implemented(5, 'Play')],
+			[['Audio/Speaker.strict:1'], ['Starfall/Art.strict:1']]);
 	});
 
 	test('callers group the references by calling method, tests apart, calls are the methods an implementation calls', () => {

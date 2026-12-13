@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { normalizeFsPath } from './paths';
 import { closingBracket, discoverStrictTests, typeNameFromPath } from './scrunchDiscover';
 export { closingBracket } from './scrunchDiscover';
 
@@ -21,6 +22,7 @@ const explicitType = /^[A-Z][\w/]*(\([^)]*\))?/;
 const skippedFolders = new Set(['node_modules', 'bin', 'obj', 'out']);
 export const keywords = new Set(['and', 'constant', 'else', 'for', 'from', 'if', 'in', 'is', 'mutable', 'not', 'or',
 	'return', 'then', 'to', 'with', 'xor']);
+const visibleCache = new WeakMap<StrictType[], Map<string, StrictType[]>>();
 
 export function parseType(file: string, text: string): StrictType {
 	const source = text.replace(/^﻿/, '');
@@ -103,6 +105,26 @@ export function typeNamed(typeText: string, types: StrictType[]): Resolved | und
 	const single = base.endsWith('s') ? types.find((candidate) => candidate.name === base.slice(0, -1)) : undefined;
 	const list = types.find((candidate) => candidate.name === 'List');
 	return single && list ? { type: list, element: single.name } : undefined;
+}
+
+/** Types in the order Strict finds them from file: its own package, then outward through each parent package, so typeNamed
+ * takes the namesake nearest to file. */
+export function visibleFrom(file: string, types: StrictType[]): StrictType[] {
+	const folder = normalizeFsPath(path.dirname(file));
+	const cache = visibleCache.get(types) ?? new Map<string, StrictType[]>();
+	visibleCache.set(types, cache);
+	if (!cache.has(folder)) {
+		const parts = folder.split('/');
+		const ranked = types.map((type) => {
+			const other = normalizeFsPath(path.dirname(type.file)).split('/');
+			const index = parts.findIndex((part, partIndex) => part !== other[partIndex]);
+			return { type, shared: index < 0 ? parts.length : index, depth: other.length };
+		});
+		// A child package comes after the own one, Strict searches the direct types of a package before its children.
+		cache.set(folder, ranked.sort((first, second) => second.shared - first.shared || first.depth - second.depth)
+			.map((candidate) => candidate.type));
+	}
+	return cache.get(folder)!;
 }
 
 /** A declaration on this line: `name = expression` (a let), `constant` or `mutable`, or `for name in`. */
