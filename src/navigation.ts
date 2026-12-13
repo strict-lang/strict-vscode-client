@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { StrictLanguage } from './language';
 import {
-	callers, calls, Hit, implementationsOf, nameError, references, renameEdits, Source, Target, targetAt, typeAt
+	callers, calls, Hit, implementationsAt, nameError, references, renameEdits, Source, Target, targetAt, typeAt
 } from './navigationModel';
 import { normalizeFsPath, strictDocumentSelector } from './paths';
 import { strictBinaryPath } from './scrunchCache';
@@ -59,11 +59,9 @@ export function registerNavigation(language: StrictLanguage): vscode.Disposable[
 			}
 		}),
 		vscode.languages.registerImplementationProvider(strictDocumentSelector, {
-			provideImplementation: (document, position) => {
-				const target = at(document, position);
-				return target ? implementationsOf(target, language.allTypes()).map((found) =>
-					new vscode.Location(vscode.Uri.file(found.file), new vscode.Position(found.line, 0))) : [];
-			}
+			provideImplementation: (document, position) =>
+				implementationsAt(sourceOf(document), language.allTypes(), position.line, position.character).map((found) =>
+					new vscode.Location(vscode.Uri.file(found.file), new vscode.Position(found.line, 0)))
 		}),
 		vscode.languages.registerCallHierarchyProvider(strictDocumentSelector, {
 			prepareCallHierarchy: (document, position) => {

@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import {
-	callers, calls, definitionAt, Edit, Hit, implementationsOf, nameError, references, renameEdits, Target, targetAt, typeAt
+	callers, calls, definitionAt, Edit, Hit, implementationsAt, implementationsOf, memberAt, nameError, references,
+	renameEdits, Target, targetAt, typeAt
 } from '../../navigationModel';
 import { typeNameFromPath } from '../../scrunchDiscover';
 import { parseType } from '../../strictIndex';
@@ -47,7 +48,8 @@ const game = [
 	['C:/Engine/Games/Starfall/Art.strict', 'has sounds Number', 'Play(name Text)', '\tArt(1).Play("a") is not Error', '\tsounds'],
 	['C:/Engine/Games/Starfall/Menu.strict', 'has art Art', 'Opened Menu', '\tMenu(Art(1)).Opened is Menu(Art(1))', '\tvalue'],
 	['C:/Engine/Games/Starfall/Starfall.strict', 'has menu Menu', 'has sound Sound', 'has last Input', 'Run', '\tStarfall(Menu(Art(1))).Run is not Error',
-		'\tmenu.art.Play("Click")', '\tmenu.Opened.art.Play("Again")', '\tsound.Play("Hit")', '\tScreen(5).width']
+		'\tmenu.art.Play("Click")', '\tmenu.Opened.art.Play("Again")', '\tsound.Play("Hit")', '\tScreen(5).width',
+		'\tshown = menu.Opened', '\tshown.art.Play("Shown")', '\tmissing.Play("Lost")']
 ].map(([file, ...lines]) => ({ file, text: lines.join('\n') }));
 const gameTypes = game.map((gameSource) => parseType(gameSource.file, gameSource.text));
 const starfall = game[game.length - 1];
@@ -144,13 +146,23 @@ suite('navigation', () => {
 			'Engine/Screen.strict:0']);
 	});
 
-	test('implementations of a trait method called on a member are the methods of the types having the trait', () => {
+	test('implementations of a trait method called on a member are the methods of the types having the trait, of a local its declaration', () => {
 		const implemented = (line: number, word: string) => {
 			const position = inStarfall(line, word);
-			return places(implementationsOf(targetAt(starfall, gameTypes, position.line, position.character)!, gameTypes));
+			return places(implementationsAt(starfall, gameTypes, position.line, position.character));
 		};
-		assert.deepStrictEqual([implemented(7, 'Play'), implemented(5, 'Play')],
-			[['Audio/Speaker.strict:1'], ['Starfall/Art.strict:1']]);
+		assert.deepStrictEqual([implemented(7, 'Play'), implemented(5, 'Play'), implemented(10, 'shown')],
+			[['Audio/Speaker.strict:1'], ['Starfall/Art.strict:1'], ['Starfall/Starfall.strict:9']]);
+	});
+
+	test('hover shows the member a receiver of known type has, nothing for an unknown receiver with namesakes', () => {
+		const hovered = (line: number, word: string) => {
+			const position = inStarfall(line, word);
+			const entry = memberAt(starfall, gameTypes, position.line, position.character);
+			return entry && places([{ file: entry.owner.file, line: entry.method?.line ?? entry.member!.line }])[0];
+		};
+		assert.deepStrictEqual([hovered(10, 'art'), hovered(10, 'Play'), hovered(11, 'Play'), hovered(8, 'Screen')],
+			['Starfall/Menu.strict:0', 'Starfall/Art.strict:1', undefined, undefined]);
 	});
 
 	test('callers group the references by calling method, tests apart, calls are the methods an implementation calls', () => {

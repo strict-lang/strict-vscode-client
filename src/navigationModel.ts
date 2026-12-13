@@ -19,8 +19,7 @@ const parsedSources = new WeakMap<Source, { own: StrictType; lines: string[] }>(
 /** What the word at character names, resolved like completion and hover do. */
 export function targetAt(source: Source, types: StrictType[], line: number, character: number): Target | undefined {
 	const { own, lines } = parsed(source);
-	const word = wordsIn(lines[line] ?? '', anyWord).find((candidate) => candidate.character <= character &&
-		character <= candidate.character + candidate.word.length);
+	const word = wordAt(lines[line] ?? '', character);
 	const scope = scopeAt(known(own, types), own, lines, line);
 	const method = methodAt(own, line);
 	if (!word || method?.line === line && word.character === 0) {
@@ -41,8 +40,25 @@ export function targetAt(source: Source, types: StrictType[], line: number, char
 export function definitionAt(source: Source, types: StrictType[], line: number, character: number):
 	{ file: string; line: number } | undefined {
 	const target = targetAt(source, types, line, character);
-	return target?.method ? { file: source.file, line: localLine(parsed(source).lines, target.method, target.name) }
-		: target && declarationOf(target);
+	return target?.method ? localPlace(source, target.method, target.name) : target && declarationOf(target);
+}
+
+/** Ctrl+F12: implementations of a trait, its member or method, else the one definition like in Visual Studio. */
+export function implementationsAt(source: Source, types: StrictType[], line: number, character: number):
+	Array<{ file: string; line: number }> {
+	const target = targetAt(source, types, line, character);
+	return !target ? [] : target.method ? [localPlace(source, target.method, target.name)] : implementationsOf(target, types);
+}
+
+/** The member or method the word at character names, as hover shows it. */
+export function memberAt(source: Source, types: StrictType[], line: number, character: number): Entry | undefined {
+	const { own, lines } = parsed(source);
+	const word = wordAt(lines[line] ?? '', character);
+	return word && entryAt(lines[line], word, scopeAt(known(own, types), own, lines, line), line);
+}
+
+function localPlace(source: Source, method: StrictMethod, name: string): { file: string; line: number } {
+	return { file: source.file, line: localLine(parsed(source).lines, method, name) };
 }
 
 function declarationOf(target: Target): { file: string; line: number } {
@@ -221,6 +237,11 @@ function wordsIn(text: string, pattern: string): Word[] {
 	const code = text.replace(/"(?:[^"\\]|\\.)*"/g, (literal) => ' '.repeat(literal.length));
 	return [...code.matchAll(new RegExp(`\\b${pattern}\\b`, 'g'))].map((match) =>
 		({ character: match.index!, word: match[0], dotted: code[match.index! - 1] === '.' }));
+}
+
+function wordAt(text: string, character: number): Word | undefined {
+	return wordsIn(text, anyWord).find((candidate) => candidate.character <= character &&
+		character <= candidate.character + candidate.word.length);
 }
 
 function hit(file: string, own: StrictType, lines: string[], line: number, word: Word): Hit {

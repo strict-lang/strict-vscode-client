@@ -9,7 +9,7 @@ import {
 import { registerInsight } from './insight';
 import { calledMethods, expectedType, fits, typeText } from './insightModel';
 import { registerNavigation } from './navigation';
-import { definitionAt } from './navigationModel';
+import { definitionAt, memberAt } from './navigationModel';
 import { compilerFile, normalizeFsPath, strictDocumentSelector } from './paths';
 import { registerRefactorings } from './refactoringProviders';
 import {
@@ -148,12 +148,10 @@ export class StrictLanguage implements vscode.Disposable {
 		const word = document.getText(range);
 		const scope = this.scope(document, position.line, true);
 		const before = document.lineAt(position.line).text.slice(0, range.start.character);
+		const entry = memberAt({ file: document.fileName, text: document.getText() }, this.allTypes(), position.line,
+			position.character);
 		if (before.endsWith('.')) {
-			const receiver = resolve(chainBefore(before.slice(0, -1)), scope);
-			const entries = (receiver ? membersOf(receiver, scope.types) : scope.types.flatMap((type) => membersOf({ type }, [])))
-				.filter((entry) => entry.name === word);
-			return { range, entries: entries.filter((entry, index) => entries.findIndex((other) =>
-				other.owner === entry.owner) === index).slice(0, 10) };
+			return { range, entries: entry ? [entry] : [] };
 		}
 		const parameter = scope.method?.parameters.find((candidate) => candidate.name === word);
 		const local = scope.locals.get(word);
@@ -169,8 +167,7 @@ export class StrictLanguage implements vscode.Disposable {
 			return { range, entries: [], line: parameter ? scope.method!.line : localLine, text: parameter ? `${word} ${parameter.type}`
 				: `${word}${type ? ` ${typeText(type)}` : ''} ${local!.keyword === 'for' ? 'in' : '='} ${local!.expression}` };
 		}
-		const entries = membersOf({ type: scope.own }, scope.types).filter((entry) => entry.name === word);
-		return entries.length > 0 ? { range, entries } : { range, entries: [], type: typeNamed(word, scope.types)?.type };
+		return entry ? { range, entries: [entry] } : { range, entries: [], type: typeNamed(word, scope.types)?.type };
 	}
 
 	private hover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {

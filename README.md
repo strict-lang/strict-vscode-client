@@ -135,3 +135,13 @@ bun run package    # Platform-specific VSIX with compiler and base types
 ```
 
 **F5** opens sibling Strict repository in Extension Development Host. `STRICT_ROOT` overrides compiler for packaging.
+
+### Install after pulling
+
+```powershell
+bun install
+bun run package
+code --install-extension (Get-ChildItem strict-language-*.vsix | Sort-Object LastWriteTime | Select-Object -Last 1).FullName --force
+```
+
+Then run **Developer: Reload Window** in VS Code (or restart it).
