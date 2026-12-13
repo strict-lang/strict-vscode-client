@@ -308,9 +308,8 @@ suite('native compiler', () => {
 		assert.deepStrictEqual(results.map((result) => [result.lineNumber, result.state]), [[1, 0], [2, 1]]);
 	});
 
-	test('testProcesses use the configured count or half the cores while focused, one in the background', () => {
-		assert.deepStrictEqual([testProcesses(true, 0, 16), testProcesses(true, 3, 16), testProcesses(true, 0, 1),
-			testProcesses(false, 3, 16)], [8, 3, 1, 1]);
+	test('testProcesses use the configured count or half the cores, also while VS Code is in the background', () => {
+		assert.deepStrictEqual([testProcesses(0, 16), testProcesses(3, 16), testProcesses(0, 1)], [8, 3, 1]);
 	});
 
 	test('a file in an on demand folder at any depth is only tested on demand', () => {

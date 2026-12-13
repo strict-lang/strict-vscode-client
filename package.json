@@ -424,7 +424,7 @@
           "type": "number",
           "default": 0,
           "minimum": 0,
-          "markdownDescription": "How many `strict test` processes SCrunch runs at once while VS Code is focused, `0` is half the CPU cores. In the background (another app focused, files changed by agents or git) it runs one at a time and traces no values until VS Code is focused again."
+          "markdownDescription": "How many `strict test` processes SCrunch runs at once, `0` is half the CPU cores. In the background (another app focused, files changed by agents or git) it traces no values until VS Code is focused again."
         },
         "strict.onDemandFolders": {
           "type": "array",

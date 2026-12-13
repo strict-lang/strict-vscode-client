@@ -469,7 +469,7 @@ suite('persistent test inputs', () => {
 			fs.writeFileSync(file, 'Run\n\t0'); fs.writeFileSync(dependency, 'has number');
 			const names = ['Game.strict', 'Scène.strict', 'Missing.strict'];
 			const table = [names.length, ...names.flatMap((name) => [[...name].length, ...[...name].map((character) => character.codePointAt(0)!)])];
-			const integers = [table.length, ...table, 6, ...names.map((name) => fs.existsSync(path.join(folder, name)) ? Math.floor(fs.statSync(path.join(folder, name)).mtimeMs) : 0)];
+			const integers = [table.length, ...table, 8, 987654321, ...names.map((_, index) => 5242881 + index), 31337];
 			const data = Buffer.from(integers.flatMap((number) => {
 				const bytes = []; do { const digit = number % 128; number = Math.floor(number / 128); bytes.push(digit + (number ? 128 : 0)); } while (number);
 				return bytes;
@@ -485,9 +485,10 @@ suite('persistent test inputs', () => {
 			assert.strictEqual(cachedInputs(file, folder, file), first);
 			fs.utimesSync(dependency, new Date(), new Date(Date.now() + 2000));
 			assert.notStrictEqual(failedInputs(folder, folder), failed);
-			assert.strictEqual(cachedInputs(file, folder, file), undefined);
+			const edited = cachedInputs(file, folder, file);
+			assert.ok(edited && edited !== first);
 			fs.unlinkSync(dependency);
-			assert.strictEqual(cachedInputs(file, folder, file), undefined);
+			assert.ok(![first, edited, undefined].includes(cachedInputs(file, folder, file)));
 			fs.writeFileSync(strictBinaryPath(file), 'broken');
 			assert.strictEqual(cachedInputs(file, folder, file), undefined);
 		} finally { fs.rmSync(folder, { recursive: true, force: true }); }

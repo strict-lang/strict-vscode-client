@@ -424,8 +424,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private next(): void {
 		const root = strictRoot();
 		void vscode.commands.executeCommand(refreshStatusCommand);
-		const slots = testProcesses(vscode.window.state.focused,
-			vscode.workspace.getConfiguration('strict').get<number>('parallelTests', 0), os.cpus().length);
+		const slots = testProcesses(vscode.workspace.getConfiguration('strict').get<number>('parallelTests', 0), os.cpus().length);
 		const focus = this.focus();
 		if (focus && this.retests.delete(focus)) {
 			this.queue.add(focus);

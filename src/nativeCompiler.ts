@@ -33,10 +33,9 @@ const timedOutLine = /^Timed out after \S+ s$/m;
 const overBudget = 'TestDurationMustNotExceedHundredMilliseconds';
 export const testDuration = / \((\d+(?:\.\d+)?) ms\)$/;
 
-/** How many `strict test` processes run at once: configured (0 is half the cores) while VS Code is focused, else one, so
- * changes made elsewhere (agents, git) do not take over the computer. */
-export function testProcesses(focused: boolean, configured: number, cores: number): number {
-	return !focused ? 1 : configured > 0 ? configured : Math.max(1, Math.floor(cores / 2));
+/** How many `strict test` processes run at once: configured, 0 is half the cores (a running game keeps the other half). */
+export function testProcesses(configured: number, cores: number): number {
+	return configured > 0 ? configured : Math.max(1, Math.floor(cores / 2));
 }
 
 /** Runs root/strict in options.cwd, the project folder of the file it gets (see projectFolder), else in root. */
