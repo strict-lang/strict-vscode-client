@@ -1,8 +1,8 @@
 import { sameType } from './implementations';
 import { normalizeFsPath } from './paths';
 import {
-	callBefore, chainBefore, Entry, introducedLocal, isTrait, membersOf, resolve, Resolved, Scope, scopeAt, StrictMethod,
-	StrictType, typeNamed
+	callBefore, chainBefore, Entry, introducedLocal, isTrait, memberResolved, membersOf, resolve, Resolved, Scope, scopeAt,
+	StrictMember, StrictMethod, StrictType, typeNamed
 } from './strictIndex';
 
 export type Hint = { line: number; character: number; label: string; parameter: boolean };
@@ -11,11 +11,10 @@ export const tokenTypes = ['type', 'method', 'property', 'parameter', 'variable'
 export const tokenModifiers = ['defaultLibrary', 'readonly', 'mutable', 'test'];
 type Call = { callee: string; start: number; written: Array<{ start: number; text: string }> };
 
-const literal = /^(-?\d+(\.\d+)?|"(?:[^"\\]|\\.)*"|true|false|\(.*\))$/;
 const names = /"(?:[^"\\]|\\.)*"|\d+(?:\.\d+)?|([A-Za-z_]\w*)/g;
 
-/** `: Type` after a let (`name =`), `constant`, `mutable` and `for x in` names, the parameter or member name before a literal
- * argument like `Clamp(minimum: 0.5)`. */
+/** ` Type` after a let (`name =`), `constant`, `mutable` and `for x in` names, the parameter or member name before an
+ * argument like `Clamp(minimum 0.5)` or `Range(Start 1, ExclusiveEnd level)`. */
 export function inlayHints(lines: string[], own: StrictType, types: StrictType[], from = 0, to = lines.length - 1): Hint[] {
 	return lines.slice(from, to + 1).flatMap((text, offset) => {
 		const line = from + offset;
@@ -25,16 +24,48 @@ export function inlayHints(lines: string[], own: StrictType, types: StrictType[]
 		const head = declared ? declared.keyword === 'let' ? declared.name : `${declared.keyword} ${declared.name}` : '';
 		const at = declared ? text.indexOf(head) : -1;
 		const end = at < 0 ? 0 : at + head.length;
-		return [...local ? [{ line, character: end, label: `: ${typeText(local)}`, parameter: false }] : [],
-			...calls(text).flatMap((call) => {
+		const isMethodHeader = own.methods.some((method) => method.line === line);
+		return [...local ? [{ line, character: end, label: ` ${typeText(local)}`, parameter: false }] : [],
+			...isMethodHeader ? [] : calls(text).flatMap((call) => {
 				const methods = calledMethods(call.callee, scope).filter((method) =>
 					method.parameters.length >= call.written.length);
 				return call.written.flatMap((argument, index) => {
-					const name = literal.test(argument.text) && parameterName(methods, index, argument.text, scope);
-					return name ? [{ line, character: argument.start, label: `${name}:`, parameter: true }] : [];
+					const name = showParameterHint(argument.text, scope)
+						? parameterName(methods, index, argument.text, scope) : undefined;
+					const lastWord = /(\w+)$/.exec(argument.text)?.[1];
+					return name && lastWord?.toLowerCase() !== name.toLowerCase()
+						? [{ line, character: argument.start, label: name, parameter: true }] : [];
 				});
 			})];
 	});
+}
+
+function showParameterHint(argument: string, scope: Scope): boolean {
+	return argument !== '' && !/^\w+\s*=/.test(argument) && !resolve(argument, scope)?.isType;
+}
+
+/** Member declaration with inferred type when omitted, and the first 5 lines followed by `...` for multiline members. */
+export function memberTooltip(member: StrictMember, owner: StrictType, types: StrictType[], multiline = true): string {
+	const resolved = memberResolved(member, owner, types);
+	const typeName = resolved ? typeText(resolved) : member.type;
+	const firstLine = withMemberType(member.text, typeName);
+	if (!member.lines || member.lines.length <= 1) {
+		return firstLine;
+	}
+	if (!multiline) {
+		return `${firstLine}...)`;
+	}
+	return [firstLine, ...member.lines.slice(1, 5), ...(member.lines.length > 5 ? ['\t...'] : [])].join('\n');
+}
+
+function withMemberType(line: string, typeName: string): string {
+	const match = /^(has|constant|mutable) (\S+)(.*)$/.exec(line);
+	if (!match || !typeName) {
+		return line;
+	}
+	const [, keyword, name, rest] = match;
+	return rest === '' || rest.startsWith(' =') || rest.startsWith(' with ')
+		? `${keyword} ${name} ${typeName}${rest}` : line;
 }
 
 /** Every name that resolves: types (defaultLibrary from the Strict folder), methods, members, parameters and locals, with

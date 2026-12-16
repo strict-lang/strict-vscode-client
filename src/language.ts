@@ -7,10 +7,10 @@ import {
 	implementationCandidates, passingBodies, pendingTests, sharedRun, SharedRun
 } from './implementations';
 import { registerInsight } from './insight';
-import { calledMethods, expectedType, fits, typeText } from './insightModel';
+import { calledMethods, expectedType, fits, memberTooltip, typeText } from './insightModel';
 import { registerNavigation } from './navigation';
-import { definitionAt, memberAt } from './navigationModel';
-import { compilerFile, normalizeFsPath, strictDocumentSelector } from './paths';
+import { definitionAt, memberAt, nativeImplementation } from './navigationModel';
+import { compilerFile, displayPath, normalizeFsPath, strictDocumentSelector } from './paths';
 import { registerRefactorings } from './refactoringProviders';
 import {
 	callBefore, chainBefore, Entry, keywords, localOf, membersOf, parseType, resolve, Scope, scopeAt,
@@ -107,13 +107,13 @@ export class StrictLanguage implements vscode.Disposable {
 		if (before.endsWith('.')) {
 			const chain = chainBefore(before.slice(0, -1));
 			const receiver = resolve(chain, scope);
-			return receiver ? ranked(unique(membersOf(receiver, scope.types)).map((entry) => entryItem(entry, receiver.isType)),
-				`${chain}.`, expected, scope) : anyMethodItems(scope.types);
+			return receiver ? ranked(unique(membersOf(receiver, scope.types)).map((entry) =>
+				entryItem(entry, scope.types, this.root(), receiver.isType)), `${chain}.`, expected, scope) : anyMethodItems(scope.types);
 		}
 		const root = this.root();
 		const typeItems = unique(scope.types.map((type) => ({ owner: type, name: type.name }))).map((entry) => {
 			const completion = item(entry.name, vscode.CompletionItemKind.Class, relativeFile(entry.owner.file, root), '2');
-			completion.documentation = appendType(new vscode.MarkdownString(), entry.owner);
+			completion.documentation = appendType(new vscode.MarkdownString(), entry.owner, scope.types, root);
 			return completion;
 		});
 		if (before === 'has ') {
@@ -134,7 +134,7 @@ export class StrictLanguage implements vscode.Disposable {
 				item(parameter.name, vscode.CompletionItemKind.Variable, `${parameter.name} ${parameter.type}`, '0')),
 			...[...scope.locals.keys()].map((name) => item(name, vscode.CompletionItemKind.Variable, 'local', '0')),
 			...scope.method && !hasLogger ? [item('logger', vscode.CompletionItemKind.Variable, 'logger Logger', '0')] : [],
-			...ownMembers.map((entry) => entryItem(entry)),
+			...ownMembers.map((entry) => entryItem(entry, scope.types, root)),
 			...['value', 'index', 'true', 'false', ...keywords].map((name) => item(name, vscode.CompletionItemKind.Keyword, '', '3')),
 			...typeItems
 		], '', expected, scope);
@@ -173,14 +173,16 @@ export class StrictLanguage implements vscode.Disposable {
 	private hover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
 		const found = this.find(document, position);
 		const markdown = new vscode.MarkdownString();
+		const types = this.allTypes();
+		const root = this.root();
 		if (found?.text) {
 			markdown.appendCodeblock(found.text, 'strict');
 		}
 		for (const entry of found?.entries ?? []) {
-			appendEntry(markdown, entry);
+			appendEntry(markdown, entry, types, root);
 		}
 		if (found?.type) {
-			appendType(markdown, found.type);
+			appendType(markdown, found.type, types, root);
 		}
 		return markdown.value ? new vscode.Hover(markdown, found!.range) : undefined;
 	}
@@ -284,12 +286,12 @@ function item(label: string, kind: vscode.CompletionItemKind, detail: string, so
 	return completion;
 }
 
-function entryItem(entry: Entry, isType = false): vscode.CompletionItem {
+function entryItem(entry: Entry, types: StrictType[], root: string | undefined, isType = false): vscode.CompletionItem {
 	const isConstant = entry.member?.text.startsWith('constant ');
 	const completion = item(entry.name, entry.method ? vscode.CompletionItemKind.Method : isConstant
 		? vscode.CompletionItemKind.Constant : vscode.CompletionItemKind.Field, `${entry.owner.name}.${entry.method?.header ??
 		entry.member!.text.replace(/^\w+ /, '')}`, isType && isConstant ? '0' : '1');
-	completion.documentation = appendEntry(new vscode.MarkdownString(), entry);
+	completion.documentation = appendEntry(new vscode.MarkdownString(), entry, types, root);
 	return withArguments(completion, entry.name, entry.method?.parameters ?? []);
 }
 
@@ -317,30 +319,53 @@ function anyMethodItems(types: StrictType[]): vscode.CompletionItem[] {
 		owners.set(entry.name, [...owners.get(entry.name) ?? [], entry]);
 	}
 	return [...owners.values()].map((entries) => {
-		const completion = entryItem(entries[0]);
+		const completion = entryItem(entries[0], types, undefined);
 		completion.detail = entries.map((entry) => entry.owner.name).join(', ');
 		return completion;
 	});
 }
 
-function appendEntry(markdown: vscode.MarkdownString, entry: Entry): vscode.MarkdownString {
-	markdown.appendCodeblock(entry.method ? [entry.method.header, ...entry.method.tests.map((test) => `\t${test}`)].join('\n')
-		: entry.member!.text, 'strict');
-	return markdown.appendMarkdown(link(entry.owner.file, entry.method?.line ?? entry.member!.line));
+function workspacePaths(): string[] {
+	return (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
 }
 
-function appendType(markdown: vscode.MarkdownString, type: StrictType): vscode.MarkdownString {
-	markdown.appendCodeblock([...type.members.map((member) => member.text), ...type.methods.map((method) => method.header)]
-		.join('\n'), 'strict');
-	return markdown.appendMarkdown(link(type.file, 0));
+function appendEntry(markdown: vscode.MarkdownString, entry: Entry, types: StrictType[], root?: string): vscode.MarkdownString {
+	markdown.appendCodeblock(entry.method ? [entry.method.header, ...entry.method.tests.map((test) => `\t${test}`)].join('\n')
+		: memberTooltip(entry.member!, entry.owner, types), 'strict');
+	markdown.appendMarkdown(link(entry.owner.file, entry.method?.line ?? entry.member!.line));
+	const native = entry.method ? nativeImplementation(entry.owner, entry.method.name) : undefined;
+	if (native) {
+		if (native.preview) {
+			markdown.appendCodeblock(native.preview, 'c');
+		}
+		markdown.appendMarkdown(link(native.file, native.line,
+			`${displayPath(native.file, root, workspacePaths())}:${native.line + 1}`));
+	}
+	return markdown;
+}
+
+function appendType(markdown: vscode.MarkdownString, type: StrictType, types: StrictType[], root?: string): vscode.MarkdownString {
+	const workspaces = workspacePaths();
+	markdown.appendMarkdown(link(type.file, 0, displayPath(type.file, root, workspaces)));
+	markdown.appendCodeblock([...type.members.map((member) => memberTooltip(member, type, types, false)),
+		...type.methods.map((method) => method.header)].join('\n'), 'strict');
+	const native = nativeImplementation(type);
+	if (native) {
+		if (native.preview) {
+			markdown.appendCodeblock(native.preview, 'c');
+		}
+		markdown.appendMarkdown(link(native.file, native.line,
+			`${displayPath(native.file, root, workspaces)}:${native.line + 1}`));
+	}
+	return markdown;
 }
 
 function testsMarkdown(method: StrictMethod): vscode.MarkdownString | undefined {
 	return method.tests.length > 0 ? new vscode.MarkdownString().appendCodeblock(method.tests.join('\n'), 'strict') : undefined;
 }
 
-function link(file: string, line: number): string {
-	return `[${path.basename(file)}:${line + 1}](${vscode.Uri.file(file).with({ fragment: `L${line + 1}` })})\n\n`;
+function link(file: string, line: number, label = `${path.basename(file)}:${line + 1}`): string {
+	return `[${label}](${vscode.Uri.file(file).with({ fragment: `L${line + 1}` })})\n\n`;
 }
 
 function location(file: string, line: number): vscode.Location {

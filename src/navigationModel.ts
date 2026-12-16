@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { normalizeFsPath } from './paths';
 import {
 	chainBefore, Entry, isTrait, keywords, localOf, membersOf, parseType, resolve, Scope, scopeAt, StrictMethod,
@@ -7,6 +9,7 @@ import {
 export type Source = { file: string; text: string };
 /** A type (isType), a member or method of owner, or a parameter or local of method in the file of owner. */
 export type Target = { name: string; owner: StrictType; isType?: boolean; method?: StrictMethod };
+export type NativeLocation = { file: string; line: number; preview?: string };
 /** A word using a target, `cells` for the type Cell, inside method (header, test or implementation) when in one. */
 export type Hit = { file: string; line: number; character: number; word: string; method?: StrictMethod; isTest: boolean };
 export type Edit = { file: string; line: number; character: number; length: number; text: string };
@@ -36,11 +39,77 @@ export function targetAt(source: Source, types: StrictType[], line: number, char
 		: undefined;
 }
 
-/** Where F12 goes from character: the one declaration of the parameter, local, member, method or type there. */
+/** Where F12 goes from character: the one declaration of the parameter, local, member, method, native C or type there. */
 export function definitionAt(source: Source, types: StrictType[], line: number, character: number):
 	{ file: string; line: number } | undefined {
 	const target = targetAt(source, types, line, character);
-	return target?.method ? localPlace(source, target.method, target.name) : target && declarationOf(target);
+	if (!target) {
+		return undefined;
+	}
+	if (target.method) {
+		return localPlace(source, target.method, target.name);
+	}
+	const native = nativeImplementation(target.owner, target.isType ? undefined : target.name);
+	return native ? { file: native.file, line: native.line } : declarationOf(target);
+}
+
+/** Native C function (`<Type>_<Method>`) or C file in `<package>/native/*.c` for bodyless traits/methods. */
+export function nativeImplementation(type: StrictType, methodName?: string): NativeLocation | undefined {
+	const bodyless = (method: StrictMethod) =>
+		method.implementation.length === 0 && !/^[^\s(]+(\(.*\))? = /.test(method.header);
+	if (methodName) {
+		const method = type.methods.find((candidate) => candidate.name === methodName);
+		if (method && !bodyless(method)) {
+			return undefined;
+		}
+	} else if (!type.methods.some(bodyless)) {
+		return undefined;
+	}
+	const nativeFolder = path.join(path.dirname(type.file), 'native');
+	const files = nativeCFiles(nativeFolder, type.name);
+	for (const file of files) {
+		const found = findNativeFunction(file, type.name, methodName);
+		if (found) {
+			return found;
+		}
+	}
+	const preferred = path.join(nativeFolder, `${type.name}.c`);
+	return !methodName && files.some((file) => normalizeFsPath(file) === normalizeFsPath(preferred))
+		? { file: preferred, line: 0 } : undefined;
+}
+
+function nativeCFiles(nativeFolder: string, typeName: string): string[] {
+	try {
+		const preferred = `${typeName.toLowerCase()}.c`;
+		return fs.readdirSync(nativeFolder, { withFileTypes: true })
+			.filter((entry) => entry.isFile() && entry.name.endsWith('.c'))
+			.sort((first, second) => Number(second.name.toLowerCase() === preferred) - Number(first.name.toLowerCase() === preferred))
+			.map((entry) => path.join(nativeFolder, entry.name));
+	} catch {
+		return [];
+	}
+}
+
+function findNativeFunction(file: string, typeName: string, methodName?: string): NativeLocation | undefined {
+	let lines: string[];
+	try {
+		lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+	} catch {
+		return undefined;
+	}
+	const suffix = methodName ?? '[A-Za-z_]\\w*';
+	const definition = new RegExp(`^\\s*(?:STRICT_EXPORT\\s+)?[A-Za-z_][\\w*\\s]*\\b${typeName}_${suffix}\\s*\\(`);
+	let line = lines.findIndex((text) => definition.test(text) && !text.trimEnd().endsWith(';'));
+	if (line < 0 && methodName) {
+		const fallback = new RegExp(`(?:\\b${typeName}_${methodName}\\s*\\(|\\bUNAVAILABLE\\s*\\(\\s*${methodName}\\b)`);
+		line = lines.findIndex((text) => fallback.test(text));
+	}
+	if (line < 0) {
+		return undefined;
+	}
+	const end = lines.slice(line, line + 3).findIndex((text) => text.includes('{') || text.includes(')'));
+	const preview = lines.slice(line, line + (end < 0 ? 1 : end + 1)).join('\n').replace(/\s*\{.*$/, '').trim();
+	return { file, line, preview };
 }
 
 /** Ctrl+F12: implementations of a trait, its member or method, else the one definition like in Visual Studio. */
@@ -175,19 +244,22 @@ export function typeAt(source: Source, types: StrictType[], line: number, charac
 }
 
 /** For a trait (or a member of one) the members of the types having it, for a trait method their methods of its name,
- * anything else is its own implementation like in Visual Studio. */
+ * for native traits/methods their C implementation, else its own declaration like in Visual Studio. */
 export function implementationsOf(target: Target, types: StrictType[]): Array<{ file: string; line: number }> {
 	const member = target.isType ? undefined : target.owner.members.find((candidate) => candidate.name === target.name);
 	const trait = member ? typeNamed(member.type, visibleFrom(target.owner.file, types))?.type : target.owner;
 	const name = target.isType || member ? undefined : target.name;
+	const native = nativeImplementation(target.owner, target.isType ? undefined : target.name);
+	const nativeList = native ? [{ file: native.file, line: native.line }] : [];
 	if (!trait || target.method || !isTrait(trait)) {
-		return target.method ? [] : [declarationOf(target)];
+		return target.method ? [] : nativeList.length > 0 ? nativeList : [declarationOf(target)];
 	}
-	return types.flatMap((type) => type.members.filter((candidate) => {
+	const strict = types.flatMap((type) => type.members.filter((candidate) => {
 		const has = candidate.text.startsWith('has ') && typeNamed(candidate.type, visibleFrom(type.file, types))?.type;
 		return has && sameFile(has, trait);
 	}).flatMap((candidate) => name === undefined ? [{ file: type.file, line: candidate.line }] : type.methods.filter((method) =>
 		method.name === name).map((method) => ({ file: type.file, line: method.line }))));
+	return [...strict, ...nativeList];
 }
 
 /** Hits grouped by the method containing them (its tests apart) or the members, declarations left out. */

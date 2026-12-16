@@ -27,6 +27,24 @@ export function strictPath(folder: string, target: string): string {
 	return path.relative(folder, target).split(path.sep).join('/') || '.';
 }
 
+/** `package/folder/filename` relative to Strict root, git repository or workspace folder, else last path segments. */
+export function displayPath(file: string, root?: string, workspaceFolders: string[] = []): string {
+	const normalizedFile = normalizeFsPath(file);
+	const normalizedRoot = root ? normalizeFsPath(root) : '';
+	if (normalizedRoot && normalizedFile.startsWith(`${normalizedRoot}/`)) {
+		return `${path.basename(root!)}/${strictPath(root!, file)}`;
+	}
+	const project = projectFolder(file, workspaceFolders);
+	const isKnownRoot = normalizeFsPath(project) !== normalizeFsPath(path.dirname(file)) ||
+		fs.existsSync(path.join(project, '.git')) ||
+		workspaceFolders.some((folder) => normalizeFsPath(folder) === normalizeFsPath(project));
+	if (isKnownRoot) {
+		return `${path.basename(project)}/${strictPath(project, file)}`;
+	}
+	const parts = file.replace(/\\/g, '/').split('/').filter((part) => part && !/^[A-Za-z]:$/.test(part));
+	return parts.length > 3 ? parts.slice(-3).join('/') : parts.join('/');
+}
+
 /** Base types folder Strict picks in cwd (Execute.Root), passed before arguments, else it takes a first one naming a folder. */
 export function rootArgument(cwd: string, root: string): string {
 	return fs.existsSync(path.join(cwd, 'Any.strict')) ? '.' : root.split(path.sep).join('/');

@@ -1,7 +1,10 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import {
-	callers, calls, definitionAt, Edit, Hit, implementationsAt, implementationsOf, memberAt, nameError, references,
-	renameEdits, Target, targetAt, typeAt
+	callers, calls, definitionAt, Edit, Hit, implementationsAt, implementationsOf, memberAt, nameError, nativeImplementation,
+	references, renameEdits, Target, targetAt, typeAt
 } from '../../navigationModel';
 import { typeNameFromPath } from '../../scrunchDiscover';
 import { parseType } from '../../strictIndex';
@@ -171,5 +174,58 @@ suite('navigation', () => {
 			group[0].isTest ? ' test' : ''}`), ['Number.Clamp test', 'Temperature.Limited']);
 		assert.deepStrictEqual(calls(source('Temperature'), 1, types).map((call) => `${call.entry.owner.name}.${call.entry.name}`),
 			['Number.Clamp', 'Logger.Log', 'Number.Absolute']);
+	});
+
+	test('F12 and hover resolve members on parenthesized arithmetic expressions like (value / Length).Floor', () => {
+		const floorNumber = { file: 'C:/Strict/Number.strict', text: ['has iterator', 'Floor Number', '\t2.4.Floor is 2',
+			'\tvalue', '/(other) Number', '\tvalue / other'].join('\n') };
+		const building = { file: 'C:/Code/Building.strict', text: 'has height Number\nFloor Number\n\theight\n' };
+		const averaging = { file: 'C:/Code/Averaging.strict', text: ['has numbers', 'Length Number', '\tnumbers.Length',
+			'Floored Number', '\tfor numbers', '\t\t(value / Length).Floor'].join('\n') };
+		const allSources = [floorNumber, building, averaging, source('List')];
+		const allTypes = allSources.map((item) => parseType(item.file, item.text));
+		const floorColumn = averaging.text.split('\n')[5].indexOf('Floor') + 1;
+		assert.deepStrictEqual(definitionAt(averaging, allTypes, 5, floorColumn), { file: floorNumber.file, line: 1 });
+		assert.strictEqual(memberAt(averaging, allTypes, 5, floorColumn)?.owner.name, 'Number');
+	});
+
+	test('native C lookup navigates from traits and bodyless methods to native/*.c functions', () => {
+		const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-native-'));
+		try {
+			const frameworks = path.join(tempRoot, 'Frameworks');
+			const nativeFolder = path.join(frameworks, 'native');
+			fs.mkdirSync(nativeFolder, { recursive: true });
+			const steamFile = path.join(frameworks, 'SteamNative.strict');
+			const steamSource = {
+				file: steamFile,
+				text: 'Opened Number\nAvatarData Numbers\nAvatarPixels Numbers\n\tAvatarPixels.Length >= 0\n\tAvatarData\n'
+			};
+			const steamC = path.join(nativeFolder, 'SteamNative.c');
+			fs.writeFileSync(steamC, [
+				'#include "strict.h"',
+				'STRICT_EXPORT double SteamNative_Opened(double self)',
+				'{',
+				'\treturn 1;',
+				'}',
+				'STRICT_EXPORT double SteamNative_AvatarData(double self)',
+				'{',
+				'\treturn 0;',
+				'}'
+			].join('\n'));
+			const artFile = path.join(tempRoot, 'Games', 'Art.strict');
+			const artSource = { file: artFile, text: 'Loaded Number\n\tSteamNative.AvatarData.Length\n' };
+			const steamType = parseType(steamFile, steamSource.text);
+			const allTypes = [steamType, parseType(artFile, artSource.text), ...types];
+			assert.deepStrictEqual(nativeImplementation(steamType, 'AvatarData'), {
+				file: steamC, line: 5, preview: 'STRICT_EXPORT double SteamNative_AvatarData(double self)'
+			});
+			assert.strictEqual(nativeImplementation(steamType, 'AvatarPixels'), undefined);
+			assert.deepStrictEqual(definitionAt(artSource, allTypes, 1, 15), { file: steamC, line: 5 });
+			assert.deepStrictEqual(definitionAt(artSource, allTypes, 1, 3), { file: steamC, line: 1 });
+			assert.deepStrictEqual(definitionAt(steamSource, allTypes, 1, 2), { file: steamC, line: 5 });
+			assert.deepStrictEqual(implementationsAt(artSource, allTypes, 1, 15), [{ file: steamC, line: 5 }]);
+		} finally {
+			fs.rmSync(tempRoot, { recursive: true, force: true });
+		}
 	});
 });

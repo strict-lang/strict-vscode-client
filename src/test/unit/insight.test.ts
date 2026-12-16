@@ -1,5 +1,7 @@
 import * as assert from 'assert';
-import { calledMethods, constructors, expectedType, fits, inlayHints, semanticTokens, typeText } from '../../insightModel';
+import {
+	calledMethods, constructors, expectedType, fits, inlayHints, memberTooltip, semanticTokens, typeText
+} from '../../insightModel';
 import { parseType, scopeAt } from '../../strictIndex';
 import { list, types } from './strictIndex.test';
 
@@ -23,10 +25,21 @@ const shifts = parseType('C:/Code/Shifts.strict', shiftsLines.join('\n'));
 const all = [shifts, ...types, iterator, boolean];
 
 suite('insight', () => {
-	test('inlayHints show types of locals and loop variables, parameter and member names before literal arguments', () => {
+	test('inlayHints show types of locals and loop variables, parameter and member names without colons', () => {
+		const rangeLines = [
+			'Pilot(level Number) Number',
+			'\tmutable total = 0',
+			'\tfor Range(1, level)',
+			'\t\ttotal = total + value',
+			'\ttotal'
+		];
+		const pilot = parseType('C:/Code/Pilot.strict', rangeLines.join('\n'));
 		assert.deepStrictEqual(inlayHints(shiftsLines, shifts, all).map((hint) => `${hint.line}:${hint.character} ${hint.label}`), [
-			'1:14 : Number', '4:8 numbers:', '4:24 offset:', '5:8 : Number', '5:24 minimum:', '5:29 maximum:', '6:14 : Number',
-			'7:10 : Number', '7:20 Start:', '7:23 ExclusiveEnd:', '8:31 maximum:'
+			'1:14  Number', '4:8 numbers', '4:24 offset', '5:8  Number', '5:24 minimum', '5:29 maximum', '6:14  Number',
+			'7:10  Number', '7:20 Start', '7:23 ExclusiveEnd', '8:24 minimum', '8:31 maximum'
+		]);
+		assert.deepStrictEqual(inlayHints(rangeLines, pilot, [pilot, ...all]).map((hint) => `${hint.line}:${hint.character} ${hint.label}`), [
+			'1:14  Number', '2:11 Start', '2:14 ExclusiveEnd'
 		]);
 	});
 
@@ -75,5 +88,33 @@ suite('insight', () => {
 	test('typeText writes lists of single types in plural, lists of lists and other generics with brackets', () => {
 		assert.deepStrictEqual([...['Number', 'Numbers', 'Process'].map((element) => typeText({ type: list, element })),
 			typeText({ type: iterator, element: 'Number' })], ['Numbers', 'List(Numbers)', 'List(Process)', 'Iterator(Number)']);
+	});
+
+	test('memberTooltip shows inferred types without colons and truncates multiline members to 5 lines with ellipsis', () => {
+		const imageContent = parseType('C:/Code/ImageContent.strict', 'has name Text');
+		const artLines = [
+			'has rush Boolean = false',
+			'constant many = 2',
+			'constant extras = (',
+			'\tImageContent("GroundCyber", ".jpg", "DrawUi", "2026-12-15"),',
+			'\tImageContent("GroundCore", ".jpg", "DrawUi", "2026-12-15"),',
+			'\tImageContent("GroundPcb", ".jpg", "DrawUi", "2026-12-15"),',
+			'\tImageContent("GroundToxic", ".jpg", "DrawUi", "2026-12-15"),',
+			'\tImageContent("GroundLava", ".jpg", "Eagle", "2026-12-15"),',
+			'\tImageContent("GroundFire", ".jpg", "Eagle", "2026-12-15")',
+			')'
+		];
+		const art = parseType('C:/Code/Art.strict', artLines.join('\n'));
+		const allTypes = [art, imageContent, ...all];
+		assert.strictEqual(memberTooltip(art.members[0], art, allTypes), 'has rush Boolean = false');
+		assert.strictEqual(memberTooltip(art.members[1], art, allTypes), 'constant many Number = 2');
+		assert.strictEqual(memberTooltip(art.members[2], art, allTypes), [
+			'constant extras ImageContents = (',
+			'\tImageContent("GroundCyber", ".jpg", "DrawUi", "2026-12-15"),',
+			'\tImageContent("GroundCore", ".jpg", "DrawUi", "2026-12-15"),',
+			'\tImageContent("GroundPcb", ".jpg", "DrawUi", "2026-12-15"),',
+			'\tImageContent("GroundToxic", ".jpg", "DrawUi", "2026-12-15"),',
+			'\t...'
+		].join('\n'));
 	});
 });

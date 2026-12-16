@@ -131,4 +131,63 @@ suite('strict index', () => {
 		assert.deepStrictEqual(callBefore('\tVector2(1, (2'), { callee: 'Vector2', argument: 1 });
 		assert.strictEqual(callBefore('\tVector2(1, 2) + 3'), undefined);
 	});
+
+	test('resolve infers parenthesized arithmetic expressions, multiline constants and string concatenation chains', () => {
+		const floorNumber = parseType('C:/Strict/Number.strict', [
+			'has iterator',
+			'Floor Number',
+			'\t2.4.Floor is 2',
+			'\tvalue',
+			'/(other) Number',
+			'\t4 / 2 is 2',
+			'\tvalue / other'
+		].join('\n'));
+		const listWithLength = parseType('C:/Strict/List.strict', [
+			'has elements Generics',
+			'Length Number',
+			'\t(1, 2).Length is 2',
+			'\t2',
+			'Average Number',
+			'\tfor elements',
+			'\t\t(value / Length).Floor'
+		].join('\n'));
+		const averaging = parseType('C:/Code/Averaging.strict', [
+			'has numbers',
+			'Average Number',
+			'\tfor numbers',
+			'\t\t(value / numbers.Length).Floor'
+		].join('\n'));
+		const averageScope = scopeAt([floorNumber, listWithLength, averaging, number, text], averaging,
+			['has numbers', 'Average Number', '\tfor numbers', '\t\t(value / numbers.Length).Floor'], 3);
+		assert.strictEqual(resolve('(value / numbers.Length).Floor', averageScope)?.type.name, 'Number');
+		const numberScope = scopeAt([floorNumber, listWithLength, text], floorNumber,
+			['digits Numbers', '\t(value / 10).Floor'], 1);
+		assert.strictEqual(resolve('(value / 10).Floor', numberScope)?.type.name, 'Number');
+		const balanceLines = [
+			'has battle Battle',
+			'constant waveSpaced = " wave "',
+			'constant coreLabel = " core "',
+			'Summary(frame Number, events Numbers, fight Battle) Text',
+			'\thead = "frame " + frame + waveSpaced + fight.wave + coreLabel + fight.core + " units " + fight.match.units.Length',
+			'\tcounts = " kills " + Count(events, Sweep.Killed) + " strikes " + Count(events, Sweep.Struck)',
+			'\thead + counts'
+		];
+		const balance = parseType('C:/Code/Balance.strict', balanceLines.join('\n'));
+		const balanceScope = scopeAt([balance, floorNumber, text, list], balance, balanceLines, 6, true);
+		assert.strictEqual(resolve('head', balanceScope)?.type.name, 'Text');
+		assert.strictEqual(resolve('counts', balanceScope)?.type.name, 'Text');
+		const art = parseType('C:/Code/Art.strict', [
+			'constant extras = (',
+			'\tImageContent("GroundCyber", ".jpg", "DrawUi", "2026-12-15"),',
+			'\tImageContent("GroundCore", ".jpg", "DrawUi", "2026-12-15")',
+			')',
+			'Last ImageContent',
+			'\textras.First'
+		].join('\n'));
+		const imageContent = parseType('C:/Code/ImageContent.strict', 'has name Text');
+		assert.strictEqual(art.members[0].type, 'List(ImageContent)');
+		assert.strictEqual(art.methods.length, 1);
+		const artScope = scopeAt([art, imageContent, list, text], art, ['Last ImageContent', '\textras.First'], 1);
+		assert.strictEqual(resolve('extras.First', artScope)?.type.name, 'ImageContent');
+	});
 });

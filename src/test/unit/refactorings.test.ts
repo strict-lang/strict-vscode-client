@@ -50,13 +50,16 @@ suite('refactorings', () => {
 		assert.deepStrictEqual(extracted(4, 'numbers(0)'),
 			['Extract to let number', '\tnumber = numbers(0)', '\tfirst = number']);
 		assert.deepStrictEqual(extracted(7, ' Limit * 2'),
-			['Extract to constant extracted', '\tconstant extracted = Limit * 2', '\tthird * third + extracted']);
+			['Extract to constant number', '\tconstant number = Limit * 2', '\tthird * third + number']);
 		for (const [line, selected] of [[3, 'Shape((1, 2))'], [4, 'umbers(0)'], [4, 'numbers(0'], [7, '* third'], [2, 'Number']]) {
 			assert.strictEqual(extracted(Number(line), String(selected)), undefined, String(selected));
 		}
-		const again = [...shapeLines.slice(0, 7), '\tconstant extracted = Limit * 2', '\tthird * third + extracted'];
-		assert.strictEqual(extractToLet(again, 8, 1, 14, scope(parseType(shape.file, again.join('\n')), again, 8))?.title,
-			'Extract to let extracted2');
+		const fallback = ['Twice Number', '\tmissing + 1'];
+		const fallbackType = parseType('C:/Code/Fallback.strict', fallback.join('\n'));
+		assert.strictEqual(extractToLet(fallback, 1, 1, 12, scope(fallbackType, fallback, 1))?.title, 'Extract to let extracted');
+		const again = ['Twice Number', '\tconstant extracted = missing', '\tmissing + 1'];
+		const againType = parseType('C:/Code/Again.strict', again.join('\n'));
+		assert.strictEqual(extractToLet(again, 2, 1, 12, scope(againType, again, 2))?.title, 'Extract to let extracted2');
 	});
 
 	test('inlineLet replaces the only later use with the value, bracketed inside other expressions', () => {

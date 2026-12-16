@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
 	compilerFile,
+	displayPath,
 	findStrictRoot,
 	newestExistingFile,
 	normalizeFsPath,
@@ -117,5 +118,16 @@ suite('paths', () => {
 		assert.deepStrictEqual(['BitmapFont.strict', 'Fonts/BitmapFont.strict', 'Math/Size.strict', 'Missing.strict']
 			.map((printed) => resolveIn(printed, folders)), [path.join(fonts, 'BitmapFont.strict'),
 			path.join(fonts, 'BitmapFont.strict'), path.join(strict, 'Math', 'Size.strict'), path.join(fonts, 'Missing.strict')]);
+	});
+
+	test('displayPath shows package/folder/filename relative to Strict root, repository or workspace', () => {
+		const strict = path.join(tempRoot, 'Strict');
+		const delta = path.join(tempRoot, 'DeltaEngine');
+		fs.mkdirSync(path.join(delta, '.git'), { recursive: true });
+		assert.strictEqual(displayPath(path.join(strict, 'Math', 'Vector2.strict'), strict, [delta]), 'Strict/Math/Vector2.strict');
+		assert.strictEqual(displayPath(path.join(strict, 'Number.strict'), strict, [delta]), 'Strict/Number.strict');
+		assert.strictEqual(displayPath(path.join(delta, 'Games', 'StarfallDefense', 'Art.strict'), strict, [delta]),
+			'DeltaEngine/Games/StarfallDefense/Art.strict');
+		assert.strictEqual(displayPath('C:/Custom/Sub/Widget.strict', undefined, []), 'Custom/Sub/Widget.strict');
 	});
 });

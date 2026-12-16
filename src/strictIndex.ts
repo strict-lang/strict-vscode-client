@@ -5,7 +5,7 @@ import { closingBracket, discoverStrictTests, typeNameFromPath } from './scrunch
 export { closingBracket } from './scrunchDiscover';
 
 export type StrictParameter = { name: string; type: string; optional: boolean };
-export type StrictMember = { name: string; type: string; line: number; text: string };
+export type StrictMember = { name: string; type: string; line: number; text: string; lines?: string[] };
 export type StrictMethod = { name: string; header: string; line: number; endLine: number; parameters: StrictParameter[];
 	returns: string; tests: string[]; implementation: string[] };
 export type StrictType = { name: string; file: string; members: StrictMember[]; methods: StrictMethod[] };
@@ -28,11 +28,28 @@ export function parseType(file: string, text: string): StrictType {
 	const source = text.replace(/^﻿/, '');
 	const lines = source.split(/\r?\n/);
 	const name = typeNameFromPath(file);
-	const members = lines.flatMap((text, line) => {
-		const match = memberLine.exec(text);
-		return match ? [{ name: match[2], type: declaredType(match[2], match[3] ?? '', name, []), line, text }] : [];
-	});
-	const methods = discoverStrictTests(source).map((method): StrictMethod => {
+	const members: StrictMember[] = [];
+	for (let line = 0; line < lines.length; line++) {
+		const match = memberLine.exec(lines[line]);
+		if (!match) {
+			continue;
+		}
+		let endLine = line;
+		let balance = bracketBalance(lines[line]);
+		while (balance > 0 && endLine + 1 < lines.length) {
+			const next = lines[endLine + 1];
+			if (next.trim() && !/^[\t )]/.test(next)) {
+				break;
+			}
+			balance += bracketBalance(next);
+			endLine++;
+		}
+		const memberLines = endLine > line ? lines.slice(line, endLine + 1) : undefined;
+		members.push({ name: match[2], type: declaredType(match[2], match[3] ?? '', name, members, memberLines), line,
+			text: lines[line], ...memberLines ? { lines: memberLines } : {} });
+		line = endLine;
+	}
+	const methods = discoverStrictTests(source).filter((method) => !/^[()[\]]/.test(method.header)).map((method): StrictMethod => {
 		let endLine = method.lineNumber;
 		while (endLine + 1 < lines.length && /^(\s|$)/.test(lines[endLine + 1])) {
 			endLine++;
@@ -62,11 +79,27 @@ export function parseType(file: string, text: string): StrictType {
 	return { name, file, members, methods };
 }
 
-function declaredType(name: string, rest: string, own: string, members: StrictMember[]): string {
+function declaredType(name: string, rest: string, own: string, members: StrictMember[], memberLines?: string[]): string {
 	const explicit = explicitType.exec(rest)?.[0];
 	const value = /^= (.+)$/.exec(rest)?.[1];
+	if (!explicit && memberLines && memberLines.length > 1 && value?.startsWith('(')) {
+		const firstItem = memberLines.slice(1).map((line) => line.trim().replace(/,$/, '')).find((line) => line && line !== ')');
+		const element = firstItem ? valueType(firstItem, members) : '';
+		return element ? `List(${element})` : 'List';
+	}
 	return explicit ?? (value !== undefined ? valueType(value, members) : name === 'other' ? own :
 		name[0].toUpperCase() + name.slice(1));
+}
+
+function bracketBalance(text: string): number {
+	let balance = 0;
+	let inText = false;
+	for (let index = 0; index < text.length; index++) {
+		const character = text[index];
+		inText = character === '"' && text[index - 1] !== '\\' ? !inText : inText;
+		balance += inText ? 0 : character === '(' ? 1 : character === ')' ? -1 : 0;
+	}
+	return balance;
 }
 
 export function valueType(value: string, members: StrictMember[]): string {
@@ -168,17 +201,237 @@ export function scopeAt(types: StrictType[], own: StrictType, lines: string[], l
 	return { types, own, method, locals, loops: iterables() };
 }
 
-/** Type of an expression chain like `vector.Normalize.X`, `"hi".Length` or `numbers(0)`, undefined when unknown. */
+/** Type of an expression, chain like `vector.Normalize.X`, `"hi".Length`, `numbers(0)` or `(a + b).Floor`. */
 export function resolve(chain: string, scope: Scope, depth = 0): Resolved | undefined {
-	const [first, ...rest] = splitChain(chain);
-	let current = depth > 5 ? undefined : resolveFirst(first, scope, depth);
+	const expression = chain.trim();
+	if (!expression || depth > 20) {
+		return undefined;
+	}
+	const conditional = splitConditional(expression);
+	if (conditional) {
+		return resolve(conditional.thenBranch, scope, depth + 1) ??
+			(conditional.elseBranch ? resolve(conditional.elseBranch, scope, depth + 1) : undefined);
+	}
+	for (const words of [['or', 'xor'], ['and']]) {
+		const logical = splitTopLevelWords(expression, words);
+		if (logical) {
+			const parts = logical.parts.map((part) => resolve(part, scope, depth + 1));
+			const allNumber = parts.some(Boolean) && parts.every((part) => !part || part.type.name === 'Number');
+			return typeNamed(allNumber ? 'Number' : 'Boolean', scope.types);
+		}
+	}
+	if (splitTopLevelWords(expression, ['is not in', 'is in', 'is not', 'is', 'in']) || hasTopLevelComparison(expression)) {
+		return typeNamed('Boolean', scope.types);
+	}
+	const arithmetic = splitTopLevelOperators(expression, ['+', '-']) ??
+		splitTopLevelOperators(expression, ['*', '/', '%']) ?? splitTopLevelOperators(expression, ['^']);
+	if (arithmetic) {
+		let current = resolve(arithmetic.parts[0], scope, depth + 1);
+		for (let index = 0; index < arithmetic.operators.length; index++) {
+			current = binaryResult(arithmetic.operators[index], current,
+				() => resolve(arithmetic.parts[index + 1], scope, depth + 1), scope.types);
+		}
+		return current;
+	}
+	const conversion = splitConversion(expression);
+	if (conversion) {
+		return typeNamed(conversion, scope.types);
+	}
+	if (/^not\s+/.test(expression)) {
+		return typeNamed('Boolean', scope.types);
+	}
+	if (expression.startsWith('-') && !/^-\d/.test(expression)) {
+		return resolve(expression.slice(1), scope, depth + 1);
+	}
+	const [first, ...rest] = splitChain(expression);
+	let current = resolveFirst(first, scope, depth);
 	for (const segment of rest) {
 		const [, name, call] = /^(\w+)(\(.*\))?$/s.exec(segment) ?? [];
 		const entry = current && membersOf(current, scope.types).find((candidate) => candidate.name === name);
 		current = entry?.method ? returned(entry.method, current!, scope.types)
-			: entry?.member && indexed(typeNamed(entry.member.type, scope.types), call, scope.types);
+			: entry?.member && indexed(memberResolved(entry.member, entry.owner, scope.types, depth + 1), call, scope.types);
 	}
 	return current;
+}
+
+export function memberResolved(member: StrictMember, own: StrictType, types: StrictType[], depth = 0): Resolved | undefined {
+	const initializer = memberInitializer(member);
+	if ((!member.type || member.type === 'List') && initializer && depth <= 20) {
+		const scope: Scope = { types: visibleFrom(own.file, types), own, locals: new Map(), loops: [] };
+		const resolved = resolve(initializer, scope, depth + 1);
+		if (resolved) {
+			return resolved;
+		}
+	}
+	return member.type ? typeNamed(member.type, types) : undefined;
+}
+
+function memberInitializer(member: StrictMember): string | undefined {
+	if (member.lines && member.lines.length > 1) {
+		const first = member.lines.slice(1).map((line) => line.trim().replace(/,$/, '')).find((line) => line && line !== ')');
+		return first ? `(${first}, ${first})` : undefined;
+	}
+	return /^[^=]+= (.+)$/.exec(member.text)?.[1];
+}
+
+function scanTopLevel(text: string, visit: (index: number, character: string) => boolean | void): void {
+	let depth = 0;
+	let inText = false;
+	for (let index = 0; index < text.length; index++) {
+		const character = text[index];
+		inText = character === '"' && text[index - 1] !== '\\' ? !inText : inText;
+		if (inText) {
+			continue;
+		}
+		if (character === '(') {
+			depth++;
+		} else if (character === ')') {
+			depth--;
+		} else if (depth === 0 && visit(index, character)) {
+			return;
+		}
+	}
+}
+
+function splitConditional(text: string): { thenBranch: string; elseBranch?: string } | undefined {
+	let thenStart = -1;
+	let nested = 0;
+	let elseStart = -1;
+	scanTopLevel(text, (index) => {
+		if (index === 0 || !/\s/.test(text[index - 1])) {
+			return false;
+		}
+		if (text.startsWith('then', index) && /\s/.test(text[index + 4] ?? '')) {
+			if (thenStart < 0) {
+				thenStart = index + 5;
+			} else {
+				nested++;
+			}
+		} else if (thenStart >= 0 && text.startsWith('else', index) && /\s/.test(text[index + 4] ?? '')) {
+			if (nested === 0) {
+				elseStart = index;
+				return true;
+			}
+			nested--;
+		}
+		return false;
+	});
+	return thenStart >= 0 ? {
+		thenBranch: text.slice(thenStart, elseStart < 0 ? text.length : elseStart),
+		elseBranch: elseStart >= 0 ? text.slice(elseStart + 5) : undefined
+	} : undefined;
+}
+
+function splitTopLevelWords(text: string, words: string[]): { parts: string[]; operators: string[] } | undefined {
+	const parts: string[] = [];
+	const operators: string[] = [];
+	let start = 0;
+	let skipUntil = 0;
+	scanTopLevel(text, (index) => {
+		if (index < skipUntil || index === 0 || !/\s/.test(text[index - 1])) {
+			return;
+		}
+		const word = words.find((candidate) => text.startsWith(candidate, index) && /\s/.test(text[index + candidate.length] ?? ''));
+		if (word) {
+			parts.push(text.slice(start, index).trim());
+			operators.push(word);
+			start = index + word.length;
+			skipUntil = start;
+		}
+	});
+	if (operators.length === 0) {
+		return undefined;
+	}
+	parts.push(text.slice(start).trim());
+	return { parts, operators };
+}
+
+function hasTopLevelComparison(text: string): boolean {
+	let found = false;
+	scanTopLevel(text, (_index, character) => {
+		if (character === '<' || character === '>') {
+			found = true;
+			return true;
+		}
+		return false;
+	});
+	return found;
+}
+
+function splitTopLevelOperators(text: string, targets: string[]): { parts: string[]; operators: string[] } | undefined {
+	const parts: string[] = [];
+	const operators: string[] = [];
+	let start = 0;
+	scanTopLevel(text, (index, character) => {
+		if (!targets.includes(character) || index === 0) {
+			return;
+		}
+		if (character === '-' && !isBinaryMinus(text, index)) {
+			return;
+		}
+		parts.push(text.slice(start, index).trim());
+		operators.push(character);
+		start = index + 1;
+	});
+	if (operators.length === 0) {
+		return undefined;
+	}
+	parts.push(text.slice(start).trim());
+	return { parts, operators };
+}
+
+function isBinaryMinus(text: string, index: number): boolean {
+	if (!/\s/.test(text[index - 1]) || !/\s/.test(text[index + 1] ?? '')) {
+		return false;
+	}
+	const before = text.slice(0, index).trimEnd();
+	const lastWord = /\w+$/.exec(before)?.[0];
+	return /[\w")]$/.test(before) && (!lastWord || !keywords.has(lastWord));
+}
+
+function splitConversion(text: string): string | undefined {
+	let conversionAt = -1;
+	scanTopLevel(text, (index) => {
+		if (index > 0 && /\s/.test(text[index - 1]) && text.startsWith('to ', index)) {
+			const candidate = text.slice(index + 3).trim();
+			if (/^[A-Z][\w/]*(?:\([^)]*\))?$/.test(candidate)) {
+				conversionAt = index + 3;
+				return true;
+			}
+		}
+		return false;
+	});
+	return conversionAt >= 0 ? text.slice(conversionAt).trim() : undefined;
+}
+
+function binaryResult(operator: string, left: Resolved | undefined, right: () => Resolved | undefined, types: StrictType[]):
+	Resolved | undefined {
+	const method = left && membersOf(left, types).find((entry) => entry.name === operator)?.method;
+	if (method) {
+		return returned(method, left!, types);
+	}
+	if (left?.type.name === 'Text' && operator === '+') {
+		return left;
+	}
+	if (left?.type.name === 'List' && ['+', '-', '*', '/'].includes(operator)) {
+		return left;
+	}
+	if (left?.type.name === 'Number' && ['+', '-', '*', '/', '%', '^'].includes(operator)) {
+		if (operator === '+') {
+			const other = right();
+			if (other?.type.name === 'List') {
+				return other;
+			}
+		}
+		return left;
+	}
+	if (operator === '+') {
+		const other = right();
+		if (other?.type.name === 'List') {
+			return other;
+		}
+	}
+	return undefined;
 }
 
 function splitChain(chain: string): string[] {
@@ -199,7 +452,20 @@ function splitChain(chain: string): string[] {
 }
 
 function resolveFirst(segment: string, scope: Scope, depth: number): Resolved | undefined {
-	if (/^(-?\d|"|\(|(true|false)$)/.test(segment)) {
+	if (segment.startsWith('(') && closingBracket(segment) === segment.length - 1) {
+		const items = splitArguments(segment.slice(1, -1));
+		if (items.length === 0) {
+			return undefined;
+		}
+		if (items.length === 1) {
+			return resolve(items[0], scope, depth + 1);
+		}
+		const list = typeNamed('List', scope.types)?.type;
+		const element = resolve(items[0], scope, depth + 1);
+		return list ? { type: list, element: element ? element.element ? `${element.element}s` : element.type.name : undefined }
+			: undefined;
+	}
+	if (/^(-?\d|"|(true|false)$)/.test(segment)) {
 		return typeNamed(valueType(segment, []), scope.types);
 	}
 	const [, name, call] = /^(\w+)(\(.*\))?$/s.exec(segment) ?? [];
@@ -211,20 +477,23 @@ function resolveFirst(segment: string, scope: Scope, depth: number): Resolved | 
 		return indexed(iterated(resolve(scope.loops[loops.length] || 'value', { ...scope, loops }, depth + 1), scope.types), call,
 			scope.types);
 	}
-	const declared = name === 'value' ? scope.own.name : name === 'index' ? 'Number' :
-		scope.method?.parameters.find((parameter) => parameter.name === name)?.type ??
-		scope.own.members.find((member) => member.name === name)?.type ??
-		(name === 'logger' && scope.method ? 'Logger' : undefined);
+	const parameter = scope.method?.parameters.find((candidate) => candidate.name === name);
+	const ownMember = scope.own.members.find((candidate) => candidate.name === name);
+	const declared = name === 'value' ? typeNamed(scope.own.name, scope.types)
+		: name === 'index' ? typeNamed('Number', scope.types)
+		: parameter ? typeNamed(parameter.type, scope.types)
+		: ownMember ? memberResolved(ownMember, scope.own, scope.types, depth + 1)
+		: name === 'logger' && scope.method ? typeNamed('Logger', scope.types) : undefined;
 	const local = scope.locals.get(name);
 	const localType = local && resolve(local.expression, { ...scope, loops: local.loops }, depth + 1);
-	const value = declared !== undefined ? typeNamed(declared, scope.types) : local?.keyword === 'for'
-		? iterated(localType, scope.types) : localType;
+	const value = declared ?? (local?.keyword === 'for' ? iterated(localType, scope.types) : localType);
 	if (value) {
 		return indexed(value, call, scope.types);
 	}
-	const method = scope.own.methods.find((candidate) => candidate.name === name);
-	if (method) {
-		return returned(method, { type: scope.own }, scope.types);
+	const entry = membersOf({ type: scope.own }, scope.types).find((candidate) => candidate.name === name);
+	if (entry) {
+		return entry.method ? returned(entry.method, { type: scope.own }, scope.types)
+			: indexed(memberResolved(entry.member!, entry.owner, scope.types, depth + 1), call, scope.types);
 	}
 	const type = typeNamed(name, scope.types);
 	return type && { ...type, isType: !call };
