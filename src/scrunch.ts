@@ -12,6 +12,7 @@ import {
 	Position,
 	QuickPickItem,
 	Range,
+	RelativePattern,
 	StatementCoverage,
 	StatusBarAlignment,
 	StatusBarItem,
@@ -32,7 +33,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { afterTyping, DecorationController, slowTestMilliseconds } from './decorations';
 import { gitIgnored, LineCount, LineValue, Problem } from './nativeCompiler';
-import { isIgnoredBy, normalizeFsPath } from './paths';
+import { excludedFolders, isIgnoredBy, normalizeFsPath } from './paths';
 import { ChangedFiles } from './scrunchCache';
 import { discoverStrictTests, DiscoveredMethod, typeNameFromPath } from './scrunchDiscover';
 import {
@@ -66,7 +67,7 @@ import {
 	unprintedOutput
 } from './testResults';
 
-const excludeGlob = '{**/bin/**,**/obj/**,**/node_modules/**,**/.git/**}';
+const skippedNames = ['bin', 'obj', 'node_modules', '.git'];
 const timingsKey = 'strict.scrunch.timings';
 /** A type whose `strict test` (start, compile, tests, exit) takes this long is shown as slow, most take 30-250 ms. */
 const slowProcessMs = 1000;
@@ -396,7 +397,10 @@ export class ScrunchController implements Disposable {
 	public async discoverWorkspace(): Promise<void> {
 		this.ignored = new Map(await Promise.all((workspace.workspaceFolders ?? []).map(async (folder) =>
 			[folder.uri.toString(), await gitIgnored(folder.uri.fsPath)] as const)));
-		const files = (await workspace.findFiles('**/*.strict', excludeGlob)).filter((uri) => !this.isIgnored(uri));
+		const found = await Promise.all((workspace.workspaceFolders ?? []).map((folder) => workspace.findFiles(
+			new RelativePattern(folder, '**/*.strict'),
+			new RelativePattern(folder, excludedFolders(skippedNames, folder.uri.fsPath, this.ignored.get(folder.uri.toString())!)))));
+		const files = [...new Map(found.flat().map((uri) => [uri.toString(), uri])).values()].filter((uri) => !this.isIgnored(uri));
 		for (const uri of files) {
 			await this.discoverFile(uri);
 		}

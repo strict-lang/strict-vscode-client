@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
+import { excludedFolders, normalizeFsPath } from '../../paths';
 
 suite('Extension Test Suite', () => {
 	test('extension contributes strict language', async function () {
@@ -35,6 +36,20 @@ suite('Extension Test Suite', () => {
 		const described = (await complete(items.length)).find((item) => (typeof item.label === 'string' ? item.label : item.label.label) === 'Number');
 		assert.match((described?.documentation as vscode.MarkdownString).value, /Number\.strict/);
 	});
+	test('a search leaves out the folders git ignores, whatever their capitals are', async () => {
+		const root = path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, 'Searched');
+		for (const name of ['Data/Deep/Copy.strict', 'Kept/Data/Used.strict', 'Kept/obj/Built.strict']) {
+			fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+			fs.writeFileSync(path.join(root, name), 'has number\n');
+		}
+		const find = async (ignored: string[]) => (await vscode.workspace.findFiles(new vscode.RelativePattern(root, '**/*.strict'),
+			new vscode.RelativePattern(root, excludedFolders(['obj'], root, new Set(ignored.map((name) => normalizeFsPath(path.join(root, name))))))))
+			.map((uri) => path.basename(uri.fsPath)).sort();
+		assert.deepStrictEqual(await find([]), ['Copy.strict', 'Used.strict']);
+		assert.deepStrictEqual(await find(['Data']), ['Used.strict']);
+		fs.rmSync(root, { recursive: true });
+	});
+
 	test('folder action and current-file command run normal tasks without a debugger', async function () {
 		this.timeout(60000);
 		const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;

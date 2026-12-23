@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	compilerFile,
+	excludedFolders,compilerFile,
 	displayPath,
 	findStrictRoot,
 	newestExistingFile,
@@ -129,5 +129,14 @@ suite('paths', () => {
 		assert.strictEqual(displayPath(path.join(delta, 'Games', 'StarfallDefense', 'Art.strict'), strict, [delta]),
 			'DeltaEngine/Games/StarfallDefense/Art.strict');
 		assert.strictEqual(displayPath('C:/Custom/Sub/Widget.strict', undefined, []), 'Custom/Sub/Widget.strict');
+	});
+
+	test('excludedFolders are the given names and the outer folders git ignores in the folder, special characters stay out', () => {
+		const ignored = new Set(['c:/code/server/data', 'c:/code/server/games/old copy', 'c:/code/server/obj', 'c:/code/other/data',
+			'c:/code/server/a{b}']);
+		assert.strictEqual(excludedFolders(['obj'], 'C:\\Code\\Server', ignored),
+			'{**/obj/**,[dD][aA][tT][aA]/**,[gG][aA][mM][eE][sS]/[oO][lL][dD] [cC][oO][pP][yY]/**}');
+		const many = new Set(Array.from({ length: 300 }, (_, index) => `c:/code/server/deep/${index}`).concat('c:/code/server/7'));
+		assert.match(excludedFolders([], 'C:/Code/Server', many), /^\{7\/\*\*,(?:[^,]+,){98}[^,]+\}$/);
 	});
 });

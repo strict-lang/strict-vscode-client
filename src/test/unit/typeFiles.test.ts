@@ -99,7 +99,18 @@ suite('type files', () => {
 			asked++;
 			return new Set([normalizeFsPath(path.join(folder, 'Copies'))]);
 		});
-		await files.load();
+		const readFolder = fs.promises.readdir;
+		const read: string[] = [];
+		Object.assign(fs.promises, { readdir: (...args: Parameters<typeof readFolder>) => {
+			read.push(path.relative(folder, String(args[0])));
+			return readFolder(...args);
+		} });
+		try {
+			await files.load();
+		} finally {
+			Object.assign(fs.promises, { readdir: readFolder });
+		}
+		assert.deepStrictEqual(read.filter((name) => !name.startsWith('..')), [''], 'an ignored folder may hold a hundred thousand others');
 		assert.deepStrictEqual(names(files), ['First number']);
 		files.changed(write(path.join('Copies', 'Second.strict'), 'has text\n'));
 		await files.load();

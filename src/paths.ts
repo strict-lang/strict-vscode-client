@@ -66,6 +66,21 @@ export function isIgnoredBy(file: string, ignored: Set<string>): boolean {
 	return false;
 }
 
+/** Ignored folders named in one search, a command line has its limit. */
+const mostExcluded = 100;
+
+/** Glob of the folders of names and the ones git ignores (like gitIgnored returns them) in folder, outer ones first, so a search
+ * does not walk through a hundred thousand folders of data. Their capitals are unknown, searches tell those apart. */
+export function excludedFolders(names: string[], folder: string, ignored: Set<string>): string {
+	const start = `${normalizeFsPath(folder)}/`;
+	const inside = [...ignored].filter((entry) => entry.startsWith(start) && !names.includes(path.basename(entry)))
+		.map((entry) => entry.slice(start.length)).filter((entry) => !/[^\w/. -]/.test(entry));
+	const depth = (entry: string) => entry.split('/').length;
+	const outer = inside.sort((first, second) => depth(first) - depth(second)).slice(0, mostExcluded);
+	const anyCase = (entry: string) => entry.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
+	return `{${[...names.map((name) => `**/${name}/**`), ...outer.map((entry) => `${anyCase(entry)}/**`)].join(',')}}`;
+}
+
 export const strictDocumentSelector = [
 	{ language: 'strict', scheme: 'file' },
 	{ language: 'strict', scheme: 'untitled' }

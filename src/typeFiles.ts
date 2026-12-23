@@ -14,7 +14,8 @@ export class TypeFiles {
 	private readonly parsed = new Map<string, { modified: number; type: StrictType }>();
 	private all: StrictType[] | undefined;
 	private scanned = 0;
-	private ignored = new Set<string>();
+	/** What git ignores in folders, unknown before the first scan. */
+	private ignored: Set<string> | undefined;
 	/** A file came that git may ignore. */
 	private hasNew = false;
 	/** Grows with every change of the types. */
@@ -65,13 +66,13 @@ export class TypeFiles {
 		return this.folders().some((folder) => {
 			const inside = path.relative(folder, file).split(path.sep);
 			return inside[0] !== '..' && !path.isAbsolute(inside[0]) && !inside.slice(0, -1).some(isSkipped);
-		}) && !isIgnoredBy(file, this.ignored);
+		}) && !isIgnoredBy(file, this.ignored ?? new Set());
 	}
 
 	/** Shows new types only when something changed, other callers cache by the array, and scans again when a file changed meanwhile. */
 	private async rescan(): Promise<void> {
 		const revision = this.revision;
-		const files = await this.withoutIgnored(this.unique((await Promise.all(this.folders().map(strictFilesAsync))).flat()));
+		const files = await this.listed();
 		const types = (await manyAtOnce(files, async (file) => {
 			const modified = await fs.promises.stat(file).then((stat) => stat.mtimeMs, () => undefined);
 			const isKnown = modified === undefined || this.parsed.get(file)?.modified === modified;
@@ -86,22 +87,25 @@ export class TypeFiles {
 		}
 	}
 
-	/** Asks git only when a file is new, a process for every scan would be too much. */
-	private async withoutIgnored(files: string[]): Promise<string[]> {
-		const kept = await this.notIgnored(files);
-		if (!this.hasNew && kept.every((file) => this.parsed.has(file))) {
-			return kept;
-		}
-		this.hasNew = false;
-		const sets = await Promise.all(this.folders().map((folder) => this.ignoredIn(folder).catch(() => new Set<string>())));
-		this.ignored = new Set(sets.flatMap((set) => [...set]));
-		return this.notIgnored(files);
+	/** Asks git before the first scan and when a file is new, a process for every scan would be too much. */
+	private async listed(): Promise<string[]> {
+		const isAsked = !this.ignored || this.hasNew;
+		const ignored = isAsked ? await this.askIgnored() : this.ignored!;
+		const found = await Promise.all(this.folders().map((folder) => strictFilesAsync(folder, ignored)));
+		const files = await this.notIgnored(this.unique(found.flat()), ignored);
+		return isAsked || files.every((file) => this.parsed.has(file)) ? files : this.notIgnored(files, await this.askIgnored());
 	}
 
-	private async notIgnored(files: string[]): Promise<string[]> {
+	private async askIgnored(): Promise<Set<string>> {
+		this.hasNew = false;
+		const sets = await Promise.all(this.folders().map((folder) => this.ignoredIn(folder).catch(() => new Set<string>())));
+		return this.ignored = new Set(sets.flatMap((set) => [...set]));
+	}
+
+	private async notIgnored(files: string[], ignored: Set<string>): Promise<string[]> {
 		const kept: string[] = [];
 		await inSlices(files, (file) => {
-			if (!isIgnoredBy(file, this.ignored)) {
+			if (!isIgnoredBy(file, ignored)) {
 				kept.push(file);
 			}
 		});
