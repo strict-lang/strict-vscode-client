@@ -12,7 +12,7 @@ import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
 	affectedFiles, checkIssues, crashLocation, crashText, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
-	memoryNow, nextProblem, Problem, runStrict, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
+	memoryNow, nextProblem, Problem, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
 	withoutLocation
 } from './nativeCompiler';
 import {
@@ -643,8 +643,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 // Trace visible files separately with a 20 s timeout. Older runs can overwrite newer values.
 	private async values(root: string, file: string): Promise<void> {
 		const project = projectOf(file);
-		const result = await runStrict(root, ['test', strictPath(project, file), rootArgument(project, root), 'values', 'unit'],
-			{ cwd: project, timeoutMs: 20000 });
+		const result = await runValues(root, strictPath(project, file), rootArgument(project, root), project);
 		if (this.valued.has(file)) {
 			const values = lineValues(result.output, project);
 			this.scrunch().applyValues(file, values);

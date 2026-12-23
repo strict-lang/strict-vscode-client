@@ -3,7 +3,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { runStrict } from '../../nativeCompiler';
+import { runStrict, runValues } from '../../nativeCompiler';
 import { findStrictRoot } from '../../paths';
 import { ownServers, stopOwnServers } from '../../strictServers';
 
@@ -14,6 +14,38 @@ suite('Strict servers', () => {
 			{ id: 31, parent: 30, created: 1200 }, { id: 30, parent: 6, created: 1150 }, { id: 41, parent: 40, created: 1200 }];
 		assert.deepStrictEqual(ownServers([11, 21, 31, 41, 51], processes, new Map([[5, { started: 1000, ended: 2000 }]])), [11]);
 		assert.deepStrictEqual(ownServers([11, 21, 31], processes, new Map([[5, { started: 1000 }]])), [11, 21]);
+	});
+
+	test('values of a file leave no server behind', async function () {
+		const root = findStrictRoot(undefined, [], path.resolve(__dirname, '../../..'));
+		if (!root) {
+			this.skip();
+		}
+		this.timeout(60000);
+		const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-values-'));
+		const objects = path.join(root!, 'obj');
+		const name = `Valued${path.basename(folder).replace(/[^A-Za-z]/g, '')}`;
+		const slot = process.env.STRICT_SLOT;
+		process.env.STRICT_SLOT = name;
+		const servers = () => fs.readdirSync(objects).filter((file) => file.startsWith('strict.server')).map((file) =>
+			path.join(objects, file)).filter((stamp) => {
+			try {
+				return fs.readFileSync(stamp.replace('strict.server', 'server') + '.log', 'utf8').includes(name);
+			} catch {
+				return false;
+			}
+		});
+		try {
+			fs.writeFileSync(path.join(folder, `${name}.strict`), `has number\nTwice Number\n\t${name}(2).Twice is 4\n\tnumber * 2\n`);
+			const run = await runValues(root!, `./${name}.strict`, root!.replace(/\\/g, '/'), folder);
+			assert.ok(run.output.includes('Value '), run.output);
+			assert.deepStrictEqual(servers(), []);
+		} finally {
+			servers().forEach((stamp) => ['strict.server', 'strict.free'].forEach((start) =>
+				fs.rmSync(stamp.replace('strict.server', start), { force: true })));
+			if (slot === undefined) { delete process.env.STRICT_SLOT; } else { process.env.STRICT_SLOT = slot; }
+			fs.rmSync(folder, { recursive: true, force: true });
+		}
 	});
 
 	test('stopOwnServers ends the idle server a run started, one of a terminal and a busy one stay', async function () {

@@ -8,7 +8,7 @@ import { rememberClient } from './strictServers';
 import { TestRunnerNotification } from './testResults';
 
 export type StrictRun = { exitCode: number; output: string; durationMs: number };
-export type RunOptions = { signal?: AbortSignal; timeoutMs?: number; cwd?: string; input?: string };
+export type RunOptions = { signal?: AbortSignal; timeoutMs?: number; cwd?: string; input?: string; env?: Record<string, string> };
 export type CheckIssue = { file: string; line: number; rule: string; target: string; isHint?: boolean };
 export type LineCount = { file: string; line: number; executions: number; ms: number; selfMs: number };
 /** How often a line ran in `strict test <file> <root> values` with what it calculated when that was the same on every hit
@@ -61,6 +61,12 @@ export function runStrict(root: string, args: string[], options: RunOptions = {}
 	return runProcess(path.join(root, compilerFile), args, options.cwd ?? root, options);
 }
 
+/** Traces the values of file for up to 20 s without a strict server: it is as fast, stopping it really stops it, and strict
+ * starts tracing in a process that is gone afterwards, so stopOwnServers would not know its server. */
+export function runValues(root: string, file: string, rootArgument: string, cwd: string): Promise<StrictRun> {
+	return runStrict(root, ['test', file, rootArgument, 'values', 'unit'], { cwd, timeoutMs: 20000, env: { STRICT_SERVER: '0' } });
+}
+
 const ignoring = new Map<string, Promise<Set<string>>>();
 
 /** Untracked files and folders git ignores in folder, normalized for isIgnoredBy, else in the repositories directly in it, never
@@ -88,7 +94,7 @@ async function listIgnored(folder: string): Promise<Set<string>> {
 export function runProcess(file: string, args: string[], cwd: string, options: RunOptions = {}): Promise<StrictRun> {
 	const started = performance.now();
 	return new Promise((resolve) => {
-		const child = startProcess(file, args, cwd);
+		const child = startProcess(file, args, cwd, options.env);
 		let stdout = '';
 		let stderr = '';
 		let failure = '';
