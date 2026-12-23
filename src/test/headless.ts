@@ -46,7 +46,8 @@ async function install(): Promise<void> {
 }
 
 /** Opens folder with this extension, keeping state in data, and runs tests (a file in out) in it when given. */
-export async function openEditor(folder: string, data: string, tests?: string, moreSettings = {}): Promise<Editor> {
+export async function openEditor(folder: string, data: string, tests?: string, moreSettings = {},
+	environment: Record<string, string> = {}): Promise<Editor> {
 	await install();
 	const browser = browsers.find((file) => file && fs.existsSync(file));
 	if (!browser) {
@@ -57,7 +58,7 @@ export async function openEditor(folder: string, data: string, tests?: string, m
 	fs.writeFileSync(path.join(machine, 'settings.json'), JSON.stringify({ ...JSON.parse(settings), ...moreSettings }));
 	const children: ChildProcess[] = [];
 	const start = (file: string, args: string[], ready: RegExp) => new Promise<string>((resolve, reject) => {
-		const child = startProcess(file, args, process.cwd());
+		const child = startProcess(file, args, process.cwd(), environment);
 		children.push(child);
 		let printed = '';
 		const read = (text: Buffer) => {

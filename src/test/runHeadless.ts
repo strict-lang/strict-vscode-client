@@ -1,24 +1,31 @@
-// Runs all tests in VS Code itself without opening a window: bun run test:vscode
+// Runs all tests in VS Code itself without opening a window, in parts at the same time: bun run test:vscode
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { delay, openEditor } from './headless';
 
-async function main(): Promise<number> {
+const parts = 4;
+
+async function runPart(part: number): Promise<boolean> {
 	const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-vscode-'));
 	try {
-		const editor = await openEditor(folder, path.join('obj', 'vscode-data'), path.join('out', 'test', 'suite', 'index'));
+		const editor = await openEditor(folder, path.join('obj', `vscode-data${part}`), path.join('out', 'test', 'suite', 'index'), {},
+			{ STRICT_TEST_PART: `${part}/${parts}`, STRICT_SLOT: `vscode${process.pid}-${part}` });
 		const code = await Promise.race([editor.exited, delay(300000).then(() => 'no end after 5 minutes')]);
 		console.log(editor.output.join('\n'));
 		await editor.close();
-		console.log(`VS Code tests ended with ${code}`);
-		return code === 0 ? 0 : 1;
+		console.log(`VS Code tests of part ${part + 1} ended with ${code}`);
+		return code === 0;
 	} finally {
-		fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+		try {
+			fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+		} catch (error) {
+			console.log(`An idle strict server started there still uses ${folder}: ${error}`);
+		}
 	}
 }
 
-void main().then((code) => process.exit(code), (error) => {
+void Promise.all(Array.from({ length: parts }, (_, part) => runPart(part))).then((passed) => process.exit(passed.every(Boolean) ? 0 : 1), (error) => {
 	console.error(error);
 	process.exit(1);
 });
