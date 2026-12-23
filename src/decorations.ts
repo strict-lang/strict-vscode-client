@@ -16,7 +16,7 @@ import { formatCoverageHover, formatInlineFailure, formatInlineSlow, formatInlin
 
 export const showResultCommand = 'strict-vscode-client.scrunch.showResult';
 /** Errors, end of line texts and Test Results wait this long after the last change of a Strict file, gutter icons do not. */
-export const typingPauseMs = 1000;
+export const typingPauseMs = 500;
 let lastTyped = 0;
 const typingWaits = new Map<string, ReturnType<typeof setTimeout>>();
 
