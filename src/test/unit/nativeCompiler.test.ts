@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
 	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, gitIgnored, isOnDemand, lineCounts, lineValues,
-	nextProblem, runProcess, startProcess, stopProcess, testProcesses, testResults
+	nextProblem, runProcess, startProcess, stopProcess, testProcesses, testResults, withoutLocation
 } from '../../nativeCompiler';
 import { isIgnoredBy } from '../../paths';
 
@@ -336,7 +336,22 @@ suite('native compiler', () => {
 	});
 
 	test('testProcesses use the configured count or half the cores, also while VS Code is in the background', () => {
-		assert.deepStrictEqual([testProcesses(0, 16), testProcesses(3, 16), testProcesses(0, 1)], [8, 3, 1]);
+		const much = { free: 64 * 2 ** 30, total: 128 * 2 ** 30 };
+		assert.deepStrictEqual([testProcesses(0, 16, much), testProcesses(3, 16, much), testProcesses(0, 1, much)], [8, 3, 1]);
+	});
+
+	test('testProcesses use at most a quarter of the free memory, a server keeps 20 GB free, none run without room', () => {
+		const slots = (free: number, total: number, configured = 0) =>
+			testProcesses(configured, 64, { free: free * 2 ** 30, total: total * 2 ** 30 });
+		assert.deepStrictEqual([slots(8, 16), slots(4, 16), slots(1, 8), slots(0.7, 8)], [10, 5, 1, 0]);
+		assert.deepStrictEqual([slots(64, 128), slots(22, 128), slots(20.1, 128), slots(5, 128)], [32, 10, 0, 0]);
+		assert.deepStrictEqual([slots(4, 16, 20), slots(4, 16, 2)], [5, 2]);
+	});
+
+	test('withoutLocation leaves the file and line out of an error, only at its start', () => {
+		assert.deepStrictEqual(['./Fleet/Match.strict:line 5: MethodNotFound: Ship.powr\nmore', 'ParsingFailed: x in A.strict:5',
+			'Strict crashed with exit code 1'].map(withoutLocation), ['MethodNotFound: Ship.powr\nmore',
+			'ParsingFailed: x in A.strict:5', 'Strict crashed with exit code 1']);
 	});
 
 	test('a file in an on demand folder at any depth is only tested on demand', () => {

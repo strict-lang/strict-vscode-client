@@ -90,6 +90,8 @@ suite('fixes', () => {
 		assert.deepStrictEqual(changes('./Shop.strict:line 4: NameNotFound: factr', 3), [['Change to factor', '3 17 3 22']]);
 		assert.deepStrictEqual(changes('Shop.strict:line 4: MethodNotFound: Number.Clampp', 3), [['Change to Clamp', '3 7 3 13']]);
 		assert.deepStrictEqual(changes('./Other.strict:line 4: NameNotFound: factr', 3), []);
+		assert.deepStrictEqual(changes('NameNotFound: factr', 3, 'NameNotFound'), [['Change to factor', '3 17 3 22']]);
+		assert.deepStrictEqual(changes('MethodNotFound: Number.Clampp', 3, 'MethodNotFound'), [['Change to Clamp', '3 7 3 13']]);
 		const checked = (rule: string, name: string, line: number) => changes(formatDiagnosticMessage(rule, name), line, rule);
 		assert.deepStrictEqual(checked('NameNotFound', 'factr', 3), [['Change to factor', '3 17 3 22']]);
 		assert.deepStrictEqual(checked('MethodNotFound', 'Number.Clampp', 3), [['Change to Clamp', '3 7 3 13']]);

@@ -12,7 +12,8 @@ import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
 	affectedFiles, checkIssues, crashLocation, crashText, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
-	nextProblem, Problem, runStrict, StrictRun, startProcess, stopProcess, testProcesses, testResults
+	memoryNow, nextProblem, Problem, runStrict, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
+	withoutLocation
 } from './nativeCompiler';
 import {
 	compilerFile, findStrictRoot, normalizeFsPath, projectFolder, resolveIn, rootArgument, strictNotFound, strictPath, strictRoots
@@ -21,14 +22,18 @@ import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath, usesS
 import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDiscover';
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
 import { inSlices } from './slices';
+import { rememberClient, stopOwnServers } from './strictServers';
 import { detectedTasks, nativeGame, runTargets, StrictTask, taskCommand } from './tasks';
 
 const notFound = `${strictNotFound} (restart VS Code after changing PATH), or set strict.root`;
 let output: vscode.OutputChannel;
 let extensionPath: string;
 const builds = new Map<vscode.TaskExecution, () => void>();
+const taskEnds = new Map<vscode.TaskExecution, () => void>();
+/** VS Code reports the process of a task this long after its start at most. */
+const taskStartMs = 5000;
 /** Pauses SCrunch until the returned function is called. */
-let holdTests: () => () => void;
+let holdTests: undefined | (() => () => void);
 
 /** Returns the failed tests shown in the editor and Testing view, whether tests wait for a build and when the language features
  * work, for the tests running in VS Code. */
@@ -76,7 +81,17 @@ export function activate(context: vscode.ExtensionContext):
 		vscode.window.onDidChangeActiveTextEditor(() => tester.resume()),
 		vscode.window.onDidChangeWindowState((state) => state.focused && tester.resume()),
 		vscode.tasks.onDidStartTask((event) => {
-			if (event.execution.task.definition.command === 'build') { builds.set(event.execution, holdTests()); }
+			if (event.execution.task.definition.command === 'build') { builds.set(event.execution, holdTests!()); }
+		}),
+		vscode.tasks.onDidStartTaskProcess(({ execution, processId }) => {
+			const root = strictRoot();
+			if (root && execution.task.definition.type === 'strict') {
+				taskEnds.set(execution, rememberClient(processId, path.join(root, compilerFile), Date.now() - taskStartMs));
+			}
+		}),
+		vscode.tasks.onDidEndTaskProcess((event) => {
+			taskEnds.get(event.execution)?.();
+			taskEnds.delete(event.execution);
 		}),
 		vscode.tasks.onDidEndTask((event) => {
 			builds.get(event.execution)?.();
@@ -105,6 +120,13 @@ export function activate(context: vscode.ExtensionContext):
 		registerLanguageStatus(strictRoot, () => strictRoots(...rootSearch()), (line) => output.appendLine(line))
 	);
 	return { failedTests: () => scrunch.failedTests(), isHeld: () => tester.isHeld(), ready: language.ready };
+}
+
+/** VS Code closes, reloads its window or turns this extension off and waits up to 5 s for it. */
+export async function deactivate(): Promise<void> {
+	holdTests?.();
+	stopProcesses();
+	await stopOwnServers();
 }
 
 function strictRoot(): string | undefined {
@@ -206,7 +228,7 @@ function processTerminal(file: string, args: string[], cwd: string,
 	let stopped = false;
 	const stop = () => { stopped = true; if (child) { stopProcess(child); } };
 	const launch = (program: string, arguments_: string[], directory: string, follow?: typeof next) => {
-		const release = follow && holdTests();
+		const release = follow && holdTests?.();
 		child = startProcess(program, arguments_, directory, follow ? undefined : env);
 		const show = (text: string) => write.fire(text.replace(/\r?\n/g, '\r\n'));
 		child.stdout?.setEncoding('utf8').on('data', show);
@@ -227,6 +249,8 @@ function processTerminal(file: string, args: string[], cwd: string,
 	};
 }
 
+const memoryRetryMs = 2000;
+
 /** Runs inline tests (`test`) and validators (`check`) with the newest strict compiler, several processes at once. The file in
  * front of the user goes first and alone, everything else only once it is green, then the status bar points to the next problem. */
 class NativeTester implements ScrunchTester, vscode.Disposable {
@@ -246,6 +270,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	/** Files whose values were asked for since their last test. */
 	private readonly valued = new Set<string>();
 	private running = 0;
+	private memoryTimer: ReturnType<typeof setTimeout> | undefined;
 	private holds = 0;
 	private revision = 0;
 	private readonly failedStamps = new Map<string, Promise<string>>();
@@ -267,6 +292,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	}
 
 	public dispose(): void {
+		clearTimeout(this.memoryTimer);
 		this.aborts.forEach((abort) => abort.abort());
 		if (this.saveTimer) { clearTimeout(this.saveTimer); void this.memento.update('strict.testResults', this.cache); }
 		this.checks.dispose();
@@ -470,7 +496,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private next(): void {
 		const root = strictRoot();
 		void vscode.commands.executeCommand(refreshStatusCommand);
-		const slots = testProcesses(vscode.workspace.getConfiguration('strict').get<number>('parallelTests', 0), os.cpus().length);
+		const slots = testProcesses(vscode.workspace.getConfiguration('strict').get<number>('parallelTests', 0), os.cpus().length, memoryNow());
+		clearTimeout(this.memoryTimer);
 		const focus = this.focus();
 		if (focus && this.retests.delete(focus)) {
 			this.queue.add(focus);
@@ -495,6 +522,14 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 				this.running--;
 				this.next();
 			});
+		}
+		if (slots === 0 && this.running === 0 && this.queue.size > 0 && root && !this.holds) {
+			this.memoryTimer = setTimeout(() => this.next(), memoryRetryMs);
+			this.nextStatus.text = '$(watch) Tests wait for memory';
+			this.nextStatus.tooltip = `${(os.freemem() / 2 ** 30).toFixed(1)} GB are free, tests start again when more is.`;
+			this.nextStatus.command = 'workbench.view.testing.focus';
+			this.nextStatus.show();
+			return;
 		}
 		this.showNext(focus);
 	}
@@ -549,11 +584,11 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		const crash = crashText(result);
 		const location = crash ? crashLocation(crash, project) : undefined;
 		const isOwn = location !== undefined && normalizeFsPath(location.file) === normalizeFsPath(file);
-		const diagnostic = crash && new vscode.Diagnostic(lineRange(source, isOwn ? location.line : 0), crash,
+		const diagnostic = crash && new vscode.Diagnostic(lineRange(source, isOwn ? location.line : 0), isOwn ? withoutLocation(crash) : crash,
 			vscode.DiagnosticSeverity.Error);
 		if (diagnostic) {
 			diagnostic.source = testErrorSource;
-			diagnostic.code = errorRule(diagnostic.message);
+			diagnostic.code = errorRule(crash!);
 			if (location && !isOwn) {
 				diagnostic.relatedInformation = [new vscode.DiagnosticRelatedInformation(new vscode.Location(
 					vscode.Uri.file(location.file), new vscode.Position(location.line, 0)), crash.split('\n')[0])];

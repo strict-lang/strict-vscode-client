@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { compilerFile, normalizeFsPath } from './paths';
 import { discoverStrictTests, isSlowHeader, typeNameFromPath } from './scrunchDiscover';
+import { rememberClient } from './strictServers';
 import { TestRunnerNotification } from './testResults';
 
 export type StrictRun = { exitCode: number; output: string; durationMs: number };
@@ -37,9 +38,22 @@ const timedOutLine = /^Timed out after \S+ s$/m;
 const overBudget = 'TestDurationMustNotExceedHundredMilliseconds';
 export const testDuration = / \((\d+(?:\.\d+)?) ms\)$/;
 
-/** How many `strict test` processes run at once: configured, 0 is half the cores (a running game keeps the other half). */
-export function testProcesses(configured: number, cores: number): number {
-	return configured > 0 ? configured : Math.max(1, Math.floor(cores / 2));
+const gigabyte = 2 ** 30;
+/** Memory a `strict test` takes with the server it may start. */
+const testMemory = 0.2 * gigabyte;
+/** A server for many users (100 GB and more) keeps this much memory free. */
+const keptMemory = 20 * gigabyte;
+
+/** How many `strict test` processes run at once: configured, 0 is half the cores (a running game keeps the other half), fewer
+ * when memory is short: a quarter of what is free is for tests, a server keeps 20 GB free. 0 when not even one has room. */
+export function testProcesses(configured: number, cores: number, memory: { free: number; total: number }): number {
+	const usable = memory.total >= 100 * gigabyte ? memory.free - keptMemory : memory.free / 4;
+	return Math.max(0, Math.min(configured > 0 ? configured : Math.max(1, Math.floor(cores / 2)), Math.floor(usable / testMemory)));
+}
+
+/** Memory of this computer for testProcesses. */
+export function memoryNow(): { free: number; total: number } {
+	return { free: os.freemem(), total: os.totalmem() };
 }
 
 /** Runs root/strict in options.cwd, the project folder of the file it gets (see projectFolder), else in root. */
@@ -104,12 +118,26 @@ export function runProcess(file: string, args: string[], cwd: string, options: R
 	});
 }
 
+const running = new Set<ChildProcess>();
+
+/** Stops everything startProcess started that still runs, for closing VS Code. */
+export function stopProcesses(): void {
+	running.forEach(stopProcess);
+}
+
 /** file started in cwd below normal priority (many tests at once must not slow VS Code) as the leader of the processes it
  * starts (elsewhere than Windows), for stopProcess. */
 export function startProcess(file: string, args: string[], cwd: string, env?: Record<string, string>): ChildProcess {
+	const started = Date.now();
 	const child = spawn(file, args, { cwd, env: { ...process.env, ...env }, windowsHide: true, detached: process.platform !== 'win32' });
 	try {
 		if (child.pid !== undefined) {
+			running.add(child);
+			const ended = path.basename(file) === compilerFile ? rememberClient(child.pid, file, started) : undefined;
+			child.on('exit', () => {
+				running.delete(child);
+				ended?.();
+			});
 			os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
 		}
 	} catch {
@@ -159,6 +187,11 @@ function printedText(output: string): string {
 export function crashLocation(output: string, root: string): { file: string; line: number } | undefined {
 	const match = errorInFile.exec(output) ?? errorAtLine.exec(output);
 	return match ? { file: path.resolve(root, match[1]), line: Number(match[2]) - 1 } : undefined;
+}
+
+/** crash as an error shown on its own line of the editor, without the `./Examples/Bad.strict:line 4: ` it starts with. */
+export function withoutLocation(crash: string): string {
+	return crash.replace(errorAtLine, '$3: ');
 }
 
 /** The rule of the error Strict reports, `NameNotFound` in `./Examples/Bad.strict:line 4: NameNotFound: frst`. */

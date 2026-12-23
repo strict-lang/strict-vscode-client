@@ -42,6 +42,7 @@ suite('editing with the installed strict', function () {
 		assert.match(problems(document).join('\n'), /^4 NameNotFound: .*numbr/);
 		await new Promise((resolve) => setTimeout(resolve, 1500));
 		assert.strictEqual(problems(document).length, 1, `test and check found the same error: ${problems(document).join(', ')}`);
+		assert.doesNotMatch(problems(document)[0], /Adder\.strict|line/, 'the editor shows file and line already');
 		const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', document.uri, at);
 		const change = actions.find((action) => action.title === 'Change to number');
 		assert.ok(change?.edit, actions.map((action) => action.title).join(', '));

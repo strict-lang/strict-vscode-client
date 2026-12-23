@@ -1,7 +1,7 @@
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
-import { crashText, runStrict, StrictRun, testDuration, testResults } from './nativeCompiler';
+import { crashText, memoryNow, runStrict, StrictRun, testDuration, testProcesses, testResults } from './nativeCompiler';
 import { compilerFile, strictPath } from './paths';
 import { isTest, typeNameFromPath } from './scrunchDiscover';
 import {
@@ -19,7 +19,6 @@ const implementationStart = /^(?:for|if|return|constant|mutable)\b|^\w+ = /;
 const wordOperators = new Set(['and', 'or', 'xor', 'is']);
 const minimumCopyTokens = 12;
 const maximumCandidates = 32;
-const parallelRuns = Math.max(1, Math.floor(os.cpus().length / 2));
 const normalizedBodies = new WeakMap<StrictMethod, { tokens: string; count: number; names: string[] }>();
 const suggestionCommands = new Map<string, Promise<boolean>>();
 
@@ -339,6 +338,7 @@ export async function passingBodies(root: string, project: string, file: string,
 	const tests = pendingTests(method) ?? method.tests;
 	const passed = new Set<string>();
 	let next = 0;
+	const parallelRuns = Math.max(1, testProcesses(0, os.cpus().length, memoryNow()));
 	await Promise.all(Array.from({ length: Math.min(parallelRuns, candidates.length) }, async () => {
 		while (next < candidates.length && !isCancelled()) {
 			const body = candidates[next++];

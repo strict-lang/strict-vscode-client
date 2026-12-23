@@ -21,13 +21,13 @@ const notFoundPattern =
 	/^(?:(.+?\.strict):line (\d+): )?(TypeNotFound|NameNotFound|MethodNotFound): (\S+)(?: used in (.+?\.strict):(\d+))?/gm;
 
 /** The names Strict did not find on the zero based line of the type typeName, with their rule. `strict check`, often faster
- * than the test, shows them on their line as rule: `Name not found: numbr`. */
+ * than the test, shows them on their line as rule: `Name not found: numbr`, the test there as `NameNotFound: numbr`. */
 export function namesNotFound(message: string, typeName: string, line: number, rule?: string): Array<{ rule: string; name: string }> {
 	if (rule && /^(?:Type|Name|Method)NotFound$/.test(rule) && message.search(notFoundPattern) < 0) {
 		return [{ rule, name: issueTarget(message).split(' ')[0] }];
 	}
-	return [...message.matchAll(notFoundPattern)].filter(([, file, at, , , oldFile, oldAt]) =>
-		Number(at ?? oldAt) - 1 === line && typeNameFromPath(file ?? oldFile) === typeName)
+	return [...message.matchAll(notFoundPattern)].filter(([, file, at, found, , oldFile, oldAt]) =>
+		file ?? oldFile ? Number(at ?? oldAt) - 1 === line && typeNameFromPath(file ?? oldFile) === typeName : found === rule)
 		.map(([, , , rule, name]) => ({ rule, name }));
 }
 
