@@ -19,6 +19,8 @@ import {
 import { TypeFiles } from './typeFiles';
 
 const cachedRuns = 100;
+/** Building the text of every type for each new word takes a second, only the selected item needs it. */
+const documentations = new WeakMap<vscode.CompletionItem, () => vscode.MarkdownString>();
 type Found = { entries: Entry[]; type?: StrictType; line?: number; text?: string };
 
 /** Completion, hover, go to definition, signature help and symbols from the parsed .strict files of the workspace and of
@@ -38,7 +40,11 @@ export class StrictLanguage implements vscode.Disposable {
 			watcher.onDidChange((uri) => this.files.changed(uri.fsPath)),
 			vscode.workspace.onDidChangeConfiguration((event) => { if (event.affectsConfiguration('strict.root')) { reset(); } }),
 			vscode.languages.registerCompletionItemProvider(strictDocumentSelector, { provideCompletionItems: (document, position,
-				_token, context) => this.complete(document, position, context.triggerCharacter) }, '.', ' '),
+				_token, context) => this.complete(document, position, context.triggerCharacter),
+			resolveCompletionItem: (completion) => {
+				completion.documentation = documentations.get(completion)?.();
+				return completion;
+			} }, '.', ' '),
 			vscode.languages.registerHoverProvider(strictDocumentSelector,
 				{ provideHover: (document, position) => this.hover(document, position) }),
 			vscode.languages.registerDefinitionProvider(strictDocumentSelector,
@@ -94,7 +100,7 @@ export class StrictLanguage implements vscode.Disposable {
 		const root = this.root();
 		const typeItems = unique(scope.types.map((type) => ({ owner: type, name: type.name }))).map((entry) => {
 			const completion = item(entry.name, vscode.CompletionItemKind.Class, relativeFile(entry.owner.file, root), '2');
-			completion.documentation = appendType(new vscode.MarkdownString(), entry.owner, scope.types, root);
+			documentations.set(completion, () => appendType(new vscode.MarkdownString(), entry.owner, scope.types, root));
 			return completion;
 		});
 		if (before === 'has ') {
@@ -272,7 +278,7 @@ function entryItem(entry: Entry, types: StrictType[], root: string | undefined, 
 	const completion = item(entry.name, entry.method ? vscode.CompletionItemKind.Method : isConstant
 		? vscode.CompletionItemKind.Constant : vscode.CompletionItemKind.Field, `${entry.owner.name}.${entry.method?.header ??
 		entry.member!.text.replace(/^\w+ /, '')}`, isType && isConstant ? '0' : '1');
-	completion.documentation = appendEntry(new vscode.MarkdownString(), entry, types, root);
+	documentations.set(completion, () => appendEntry(new vscode.MarkdownString(), entry, types, root));
 	return withArguments(completion, entry.name, entry.method?.parameters ?? []);
 }
 

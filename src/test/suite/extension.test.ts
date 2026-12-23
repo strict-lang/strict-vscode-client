@@ -23,6 +23,17 @@ suite('Extension Test Suite', () => {
 		assert.ok(labels.includes('Get'), labels.join(', '));
 		assert.ok(!labels.includes('Number'), labels.join(', '));
 	});
+	test('completion describes only the selected item, building all texts blocked every new word for a second', async function () {
+		this.timeout(20000);
+		const document = await vscode.workspace.openTextDocument({ language: 'strict', content: 'has number\nTwice Number\n\tconstant a = \n' });
+		const complete = async (resolved: number) => (await vscode.commands.executeCommand<vscode.CompletionList>(
+			'vscode.executeCompletionItemProvider', document.uri, new vscode.Position(2, 14), undefined, resolved)).items;
+		const items = await complete(0);
+		assert.ok(items.length > 100, String(items.length));
+		assert.strictEqual(items.filter((item) => item.documentation).length, 0);
+		const described = (await complete(items.length)).find((item) => (typeof item.label === 'string' ? item.label : item.label.label) === 'Number');
+		assert.match((described?.documentation as vscode.MarkdownString).value, /Number\.strict/);
+	});
 	test('folder action and current-file command run normal tasks without a debugger', async function () {
 		this.timeout(60000);
 		const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
