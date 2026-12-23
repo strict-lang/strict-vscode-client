@@ -8,6 +8,7 @@ import {
 import { normalizeFsPath, strictDocumentSelector } from './paths';
 import { strictBinaryPath } from './scrunchCache';
 import { typeNameFromPath } from './scrunchDiscover';
+import { inSlices } from './slices';
 import { keywords, StrictMethod } from './strictIndex';
 
 /** Find All References, Rename, Go to Type Definition, Go to Implementation and Call Hierarchy over the index of language. */
@@ -16,9 +17,9 @@ export function registerNavigation(language: StrictLanguage): vscode.Disposable[
 		targetAt(sourceOf(document), language.allTypes(), position.line, position.character);
 	return [
 		vscode.languages.registerReferenceProvider(strictDocumentSelector, {
-			provideReferences: (document, position) => {
+			provideReferences: async (document, position, _context, token) => {
 				const target = document.uri.scheme === 'file' ? at(document, position) : undefined;
-				return target ? references(target, sources(language), language.allTypes()).map((hit) =>
+				return target ? (await uses(target, language, token)).map((hit) =>
 					new vscode.Location(vscode.Uri.file(hit.file), range(hit))) : [];
 			}
 		}),
@@ -28,7 +29,7 @@ export function registerNavigation(language: StrictLanguage): vscode.Disposable[
 				const start = document.getWordRangeAtPosition(position, /[A-Za-z_]\w*/)!.start;
 				return { range: new vscode.Range(start, start.translate(0, target.name.length)), placeholder: target.name };
 			},
-			provideRenameEdits: (document, position, name) => {
+			provideRenameEdits: async (document, position, name, token) => {
 				const target = renamable(language, document, at(document, position));
 				const types = language.allTypes();
 				const error = nameError(target, name, types);
@@ -37,7 +38,7 @@ export function registerNavigation(language: StrictLanguage): vscode.Disposable[
 				}
 				const edit = new vscode.WorkspaceEdit();
 				// Type names lack package identity; exclude external files to avoid renaming unrelated types.
-				const changes = renameEdits(target, name, references(target, sources(language), types)).filter((change) =>
+				const changes = renameEdits(target, name, await uses(target, language, token)).filter((change) =>
 					editable(change.file, document));
 				for (const change of changes) {
 					edit.replace(vscode.Uri.file(change.file), new vscode.Range(change.line, change.character, change.line,
@@ -70,10 +71,10 @@ export function registerNavigation(language: StrictLanguage): vscode.Disposable[
 					? target.owner.methods.find((candidate) => candidate.name === target.name) : undefined;
 				return method && callItem(target!.owner.file, method);
 			},
-			provideCallHierarchyIncomingCalls: (item) => {
+			provideCallHierarchyIncomingCalls: async (item, token) => {
 				const source = read(item.uri.fsPath);
 				const target = source && targetAt(source, language.allTypes(), item.selectionRange.start.line, 0);
-				return target ? callers(references(target, sources(language), language.allTypes())).map((hits) =>
+				return target ? callers(await uses(target, language, token)).map((hits) =>
 					new vscode.CallHierarchyIncomingCall(callItem(hits[0].file, hits[0].method, hits[0].isTest),
 						hits.map(range))) : [];
 			},
@@ -114,26 +115,50 @@ function sourceOf(document: vscode.TextDocument): Source {
 }
 
 /** Text of file from its open document (not untitled ones or git revisions), else from disk. */
-export function textOf(file: string): string | undefined {
-	const open = vscode.workspace.textDocuments.find((document) => document.uri.scheme === 'file' &&
-		normalizeFsPath(document.fileName) === normalizeFsPath(file));
+export function textOf(file: string, open = openDocuments()): string | undefined {
 	try {
-		return open?.getText() ?? fs.readFileSync(file, 'utf8');
+		return open.get(normalizeFsPath(file))?.getText() ?? fs.readFileSync(file, 'utf8');
 	} catch {
 		return undefined;
 	}
 }
 
-function read(file: string): Source | undefined {
-	const text = textOf(file);
+function openDocuments(): Map<string, vscode.TextDocument> {
+	return new Map(vscode.workspace.textDocuments.filter((document) => document.uri.scheme === 'file').map((document) =>
+		[normalizeFsPath(document.fileName), document]));
+}
+
+function read(file: string, open?: Map<string, vscode.TextDocument>): Source | undefined {
+	const text = textOf(file, open);
 	return text === undefined ? undefined : { file, text };
 }
 
+/** Everything using target. A name like First is used thousands of times, typing goes on while they are looked up. */
+async function uses(target: Target, language: StrictLanguage, token: vscode.CancellationToken): Promise<Hit[]> {
+	const types = language.allTypes();
+	const all = await sources(language, token);
+	const hits: Hit[] = [];
+	await inSlices(all, (source) => {
+		if (!token.isCancellationRequested) {
+			hits.push(...references(target, all, types, [source]));
+		}
+	});
+	return hits;
+}
+
 // Reads indexed files per request; open documents use in-memory text.
-function sources(language: StrictLanguage): Source[] {
+async function sources(language: StrictLanguage, token: vscode.CancellationToken): Promise<Source[]> {
 	const files = [...language.allTypes().map((type) => type.file), ...vscode.workspace.textDocuments.filter((document) =>
 		document.languageId === 'strict' && document.uri.scheme === 'file').map((document) => document.fileName)];
-	return [...new Map(files.map((file) => [normalizeFsPath(file), file])).values()].flatMap((file) => read(file) ?? []);
+	const open = openDocuments();
+	const found: Source[] = [];
+	await inSlices(new Map(files.map((file) => [normalizeFsPath(file), file])).values(), (file) => {
+		const source = token.isCancellationRequested ? undefined : read(file, open);
+		if (source) {
+			found.push(source);
+		}
+	});
+	return found;
 }
 
 function range(hit: Hit): vscode.Range {

@@ -20,6 +20,9 @@ type Word = { character: number; word: string; dotted: boolean; isOuter: boolean
 const anyWord = '[A-Za-z_]\\w*';
 const reserved = new Set([...keywords, 'has', 'value', 'index', 'logger', 'true', 'false']);
 const parsedSources = new WeakMap<Source, { own: StrictType; lines: string[] }>();
+const anywhereCache = new WeakMap<StrictType[], Map<string, Entry[]>>();
+/** All types the ones known to a file were taken from. */
+const knownFrom = new WeakMap<StrictType[], StrictType[]>();
 
 /** What the word at character names, resolved like completion and hover do. */
 export function targetAt(source: Source, types: StrictType[], line: number, character: number): Target | undefined {
@@ -179,13 +182,14 @@ function localLine(lines: string[], method: StrictMethod, name: string): number 
 	return declaration < 0 ? method.line : declaration;
 }
 
-/** Words naming target: a type also as plural, `List(Type)`, `Package/Type` and members or parameters named after it. */
-export function references(target: Target, sources: Source[], types: StrictType[]): Hit[] {
+/** Words naming target: a type also as plural, `List(Type)`, `Package/Type` and members or parameters named after it. The ones
+ * within a part of sources give all of them when asked for each part. */
+export function references(target: Target, sources: Source[], types: StrictType[], within = sources): Hit[] {
 	if (target.method) {
-		const source = sources.find((candidate) => sameFile(candidate, target.owner));
-		return source ? [...localHits(source, target.method, target.name, types), ...argumentHits(target, sources, types)] : [];
+		const source = within.find((candidate) => sameFile(candidate, target.owner));
+		return [...source ? localHits(source, target.method, target.name, types) : [], ...argumentHits(target, within, types)];
 	}
-	return target.isType ? typeHits(target.owner, sources, types) : memberHits(target, sources, types);
+	return target.isType ? typeHits(target.owner, sources, types, within) : memberHits(target, within, types);
 }
 
 /** Uses of a parameter in its method, of a local from its declaration on (a member of that name may be used before). */
@@ -222,12 +226,12 @@ function memberHits(target: Target, sources: Source[], types: StrictType[]): Hit
 	});
 }
 
-function typeHits(type: StrictType, sources: Source[], types: StrictType[]): Hit[] {
+function typeHits(type: StrictType, sources: Source[], types: StrictType[], within: Source[]): Hit[] {
 	const lower = type.name[0].toLowerCase() + type.name.slice(1);
 	const plural = types.some((other) => other.name === `${type.name}s`) ? '' : 's?';
 	const isNamedAfter = (name: string, typeText: string) => [lower, `${lower}s`, type.name, `${type.name}s`].includes(name) &&
 		name[0].toUpperCase() + name.slice(1) === typeText.replace(/^.*\//, '');
-	return sources.filter((source) => source.text.includes(type.name) || source.text.includes(lower)).flatMap((source) => {
+	return within.filter((source) => source.text.includes(type.name) || source.text.includes(lower)).flatMap((source) => {
 		const { own, lines } = parsed(source);
 		const scopeTypes = known(own, types);
 		const named = lines.flatMap((text, line) => wordsIn(text, type.name + plural).filter((word) => !word.dotted &&
@@ -258,9 +262,29 @@ function entryAt(lines: string[], word: Word, scope: Scope, line: number): Entry
 	}
 	const receiver = resolve(chainBefore(statementBefore(lines, line, word.character - 1)), scope);
 	// Unresolved members fall back to the only type that defines them.
-	const anywhere = () => named(scope.types.flatMap((type) => membersOf({ type }, [])));
+	const anywhere = () => namedAnywhere(word.word, scope);
 	const only = (entries: Entry[]) => entries.every((entry) => sameFile(entry.owner, entries[0].owner)) ? entries[0] : undefined;
 	return named(receiver ? membersOf(receiver, scope.types) : [])[0] ?? only(anywhere());
+}
+
+/** Every member and method called name of the types known gave, looked up once for all types and not for each file. */
+function namedAnywhere(name: string, scope: Scope): Entry[] {
+	const all = knownFrom.get(scope.types) ?? scope.types;
+	let names = anywhereCache.get(all);
+	if (!names) {
+		names = new Map();
+		for (const entry of all.flatMap((type) => membersOf({ type }, []))) {
+			const entries = names.get(entry.name);
+			if (entries) {
+				entries.push(entry);
+			} else {
+				names.set(entry.name, [entry]);
+			}
+		}
+		anywhereCache.set(all, names);
+	}
+	return [...membersOf({ type: scope.own }, []).filter((entry) => entry.name === name),
+		...(names.get(name) ?? []).filter((entry) => !sameFile(entry.owner, scope.own))];
 }
 
 /** Replaces the name in every hit (`cells` of the type Cell becomes `tiles`), an implicitly typed member or parameter keeps
@@ -359,7 +383,9 @@ function parsed(source: Source): { own: StrictType; lines: string[] } {
 }
 
 function known(own: StrictType, types: StrictType[]): StrictType[] {
-	return [own, ...visibleFrom(own.file, types).filter((type) => type.name !== own.name || !sameFile(type, own))];
+	const found = [own, ...visibleFrom(own.file, types).filter((type) => type.name !== own.name || !sameFile(type, own))];
+	knownFrom.set(found, types);
+	return found;
 }
 
 /** Whole words matching pattern outside of texts, dotted when called on a receiver. */
