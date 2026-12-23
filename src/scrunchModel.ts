@@ -27,6 +27,22 @@ export function methodsWithTests(methods: DiscoveredMethod[]): DiscoveredMethod[
 	return methods.filter((method) => method.tests.length > 0);
 }
 
+/** Files changed since the last test result. VS Code looks through every test of every result it keeps to mark the tests of a file
+ * as outdated, done at each key press typing took 0.3 s after half an hour. */
+export class OutdatedFiles {
+	private readonly files = new Set<string>();
+
+	/** Whether the tests of file are not marked yet. */
+	public add(file: string): boolean {
+		return !this.files.has(file) && this.files.add(file).size > 0;
+	}
+
+	/** A new result shows its tests as current again. */
+	public clear(): void {
+		this.files.clear();
+	}
+}
+
 export function visibleMethods(methods: DiscoveredMethod[]): DiscoveredMethod[] {
 	return methods.filter((method) => method.tests.length > 0 || method.runnable);
 }

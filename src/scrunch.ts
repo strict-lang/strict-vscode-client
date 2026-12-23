@@ -43,6 +43,7 @@ import {
 	lineCoverageMarks,
 	methodOf,
 	MethodSummary,
+	OutdatedFiles,
 	remember,
 	shouldExecuteManual,
 	manualResults,
@@ -85,6 +86,7 @@ export class ScrunchController implements Disposable {
 	private readonly results = new Map<string, Map<number, TestRunnerNotification>>();
 	private readonly methods = new Map<string, DiscoveredMethod[]>();
 	private readonly changedFiles = new ChangedFiles();
+	private readonly outdated = new OutdatedFiles();
 	private publishTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Fingerprints of the results each file was last published with, only changed files are published again. */
 	private readonly published = new Map<string, string>();
@@ -139,7 +141,7 @@ export class ScrunchController implements Disposable {
 		this.disposables.push(workspace.onDidChangeTextDocument((event) => {
 			const fileItem = event.document.languageId === 'strict' && event.document.isDirty
 				? this.findFileItem(event.document.uri) : undefined;
-			if (fileItem) {
+			if (fileItem && this.outdated.add(keyOf(event.document.uri))) {
 				this.controller.invalidateTestResults(fileItem);
 			}
 		}));
@@ -490,7 +492,8 @@ export class ScrunchController implements Disposable {
 	 * seconds one for files nobody looks at made it flicker. Only the output of the visible files goes into it. */
 	private async publishAll(): Promise<void> {
 		this.publishTimer = undefined;
-		if (this.isNewResult) {
+		const isFull = this.isNewResult;
+		if (isFull) {
 			this.isNewResult = false;
 			this.published.clear();
 		}
@@ -501,7 +504,7 @@ export class ScrunchController implements Disposable {
 		let run: TestRun | undefined;
 		const printed = new Set<string>();
 		const shown = new Set(window.visibleTextEditors.map((editor) => keyOf(editor.document.uri)));
-		await inSlices([...this.methods.keys()], (key) => {
+		await inSlices([...this.methods.keys()].sort((left, right) => Number(shown.has(right)) - Number(shown.has(left))), (key) => {
 			const fileItem = this.findFileItem(Uri.file(key));
 			const fingerprint = this.fingerprint(key);
 			if (!fileItem?.uri || !this.results.get(key)?.size || this.published.get(key) === fingerprint ||
@@ -509,10 +512,19 @@ export class ScrunchController implements Disposable {
 				return;
 			}
 			this.published.set(key, fingerprint);
-			run ??= this.controller.createTestRun(request, 'SCrunch', false);
+			run ??= this.newResult(request, isFull);
 			this.publishFile(run, key, fileItem, shown.has(key) ? printed : undefined);
 		});
 		run?.end();
+	}
+
+	/** A full result replaces the older ones: outdated as a whole they cost nothing when a file changes, see OutdatedFiles. */
+	private newResult(request: TestRunRequest, isFull: boolean): TestRun {
+		if (isFull) {
+			this.controller.invalidateTestResults();
+		}
+		this.outdated.clear();
+		return this.controller.createTestRun(request, 'SCrunch', false);
 	}
 
 	private publishFile(run: TestRun, key: string, fileItem: TestItem, printed?: Set<string>): void {
@@ -668,6 +680,7 @@ export class ScrunchController implements Disposable {
 	private async onRunRequest(request: TestRunRequest, token: CancellationToken): Promise<void> {
 		const items = itemsIn(request, this.controller);
 		const run = this.controller.createTestRun(request, 'SCrunch', true);
+		this.outdated.clear();
 		const abort = new AbortController();
 		const cancelled = token.onCancellationRequested(() => abort.abort());
 		this.userRunDepth += 1;

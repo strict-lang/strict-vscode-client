@@ -16,6 +16,7 @@ import {
 	manualResults,
 	methodForLine,
 	methodsWithTests,
+	OutdatedFiles,
 	shouldExecuteManual,
 	visibleMethods
 } from '../../scrunchModel';
@@ -511,5 +512,13 @@ suite('persistent test inputs', () => {
 			assert.strictEqual(cachedInputs(file, folder, file), undefined);
 			assert.strictEqual(usesSource(file, dependency), undefined);
 		} finally { fs.rmSync(folder, { recursive: true, force: true }); }
+	});
+
+	test('typing marks the tests of a file as outdated once per result, not at each key press', () => {
+		const outdated = new OutdatedFiles();
+		const press = (file: string, keys: number) => Array.from({ length: keys }, () => outdated.add(file)).filter(Boolean).length;
+		assert.deepStrictEqual([press('Game.strict', 20), press('Menu.strict', 5), press('Game.strict', 3)], [1, 1, 0]);
+		outdated.clear();
+		assert.strictEqual(press('Game.strict', 20), 1);
 	});
 });
