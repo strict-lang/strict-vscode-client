@@ -270,6 +270,41 @@ suite('editing with the installed strict', function () {
 		await until('The end of the trace', () => open === 0, () => open);
 	});
 
+	test('saves replace a check for 5 s only, then it finishes and the next one follows', async () => {
+		const file = path.join(folder, 'Often', 'Often.strict');
+		const source = 'has number\nDoubled Number\n\tOften(4).Doubled is 8\n\tnumber * 2\n';
+		const spawn = childProcess.spawn;
+		let started = 0;
+		let finished = 0;
+		Object.assign(childProcess, { spawn: (program: string, args: string[], options: childProcess.SpawnOptions) => {
+			if (!/strict(\.exe)?$/.test(program) || args[0] !== 'check' || !args[1].endsWith('Often')) {
+				return spawn(program, args, options);
+			}
+			started++;
+			const child = spawn(process.execPath, ['-e', 'setTimeout(() => console.log("Validation issues: 0"), 2500)'], { ...options,
+				env: { ...options.env, ELECTRON_RUN_AS_NODE: '1' } });
+			child.once('exit', (code) => finished += code === 0 ? 1 : 0);
+			return child;
+		} });
+		try {
+			fs.mkdirSync(path.dirname(file), { recursive: true });
+			fs.writeFileSync(file, source);
+			await until('The first check', () => started > 0, () => started);
+			let saves = 0;
+			const saving = setInterval(() => fs.writeFileSync(file, `${source}Counted Number\n\tOften(${++saves}).Counted is ${saves}\n\tnumber\n`), 700);
+			try {
+				await until('A finished check while saving', () => finished > 0, () => [started, finished]);
+				assert.ok(started > 2, `the first ones are replaced, ${started} started`);
+				await until('The check of the latest saves', () => finished > 1, () => [started, finished]);
+			} finally {
+				clearInterval(saving);
+			}
+		} finally {
+			Object.assign(childProcess, { spawn });
+			fs.rmSync(file, { force: true });
+		}
+	});
+
 	test('types using a deleted one of another folder fail', async () => {
 		for (const name of ['Lent', 'Lender']) {
 			fs.mkdirSync(path.join(folder, name), { recursive: true });

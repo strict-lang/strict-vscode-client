@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
 	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, gitIgnored, isOnDemand, lineCounts, lineValues,
-	nextProblem, runProcess, startProcess, stopProcess, testProcesses, testResults, withoutLocation
+	movedLine, nextProblem, runProcess, startProcess, stopProcess, testProcesses, testResults, withoutLocation
 } from '../../nativeCompiler';
 import { isIgnoredBy } from '../../paths';
 import { SlowValues } from '../../scrunchCache';
@@ -517,5 +517,13 @@ suite('native compiler', () => {
 		});
 		assert.strictEqual(asked, 200);
 		assert.deepStrictEqual(affected, [...Array.from({ length: 99 }, (_, index) => `Type${index * 2 + 1}.strict`), 'Type299.strict']);
+	});
+
+	test('a finding of a check follows its line when the file was edited meanwhile, one on an edited line waits for the next check', () => {
+		const before = 'has number\nFirst Number\n\tnumber + 7\nLast Number\n\tnumber * 9\n';
+		const after = before.replace('\tnumber + 7\n', '\tconstant added = 7\n\tnumber + added\n');
+		assert.deepStrictEqual([0, 1, 2, 3, 4].map((line) => movedLine(before, after, line)), [0, 1, undefined, 4, 5]);
+		assert.deepStrictEqual([0, 1, 3].map((line) => movedLine(after, before, line)), [0, 1, undefined]);
+		assert.strictEqual(movedLine(before, before, 2), 2);
 	});
 });

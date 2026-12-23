@@ -76,6 +76,20 @@ export function runCheck(root: string, folder: string, cwd: string, signal: Abor
 		timeoutMs: 600000 });
 }
 
+/** Zero based line of before in after, undefined when it was edited itself: edits are between the first and last changed line. */
+export function movedLine(before: string, after: string, line: number): number | undefined {
+	const [old, current] = [before, after].map((text) => text.split(/\r?\n/));
+	let same = 0;
+	while (same < old.length && old[same] === current[same]) {
+		same++;
+	}
+	let end = 0;
+	while (end < Math.min(old.length, current.length) - same && old[old.length - 1 - end] === current[current.length - 1 - end]) {
+		end++;
+	}
+	return line < same ? line : line >= old.length - end ? line + current.length - old.length : undefined;
+}
+
 const ignoring = new Map<string, Promise<Set<string>>>();
 
 /** Untracked files and folders git ignores in folder, normalized for isIgnoredBy, else in the repositories directly in it, never

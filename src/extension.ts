@@ -13,7 +13,7 @@ import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
 	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
-	memoryNow, nextProblem, Problem, runCheck, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
+	memoryNow, movedLine, nextProblem, Problem, runCheck, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
 	withoutLocation
 } from './nativeCompiler';
 import {
@@ -267,6 +267,9 @@ function processTerminal(file: string, args: string[], cwd: string,
 
 const memoryRetryMs = 2000;
 const compilerLookMs = 2000;
+/** Saves replace the check of their folder for this long, then it finishes first: saving faster than it runs would hide its
+ * findings until a pause. */
+const replaceCheckMs = 5000;
 
 /** Runs inline tests (`test`) and validators (`check`) with the newest strict compiler, several processes at once. The file in
  * front of the user goes first and alone, everything else only once it is green, then the status bar points to the next problem. */
@@ -292,6 +295,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private running = 0;
 	/** The folder `strict check` runs for, one at a time beside the tests. */
 	private checking: string | undefined;
+	/** When the first check of a folder started that saves replaced since, until one finishes. */
+	private readonly checkStarts = new Map<string, number>();
 	private memoryTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly refreshStatus = atMostEvery(statusMs, () => void vscode.commands.executeCommand(refreshStatusCommand));
 	private readonly showNextSoon = atMostEvery(statusMs, () => this.showNext(this.focus()));
@@ -544,7 +549,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		for (const entry of [...entries, ...waiting]) {
 			this.queue.add(entry);
 		}
-		if (this.checking && entries.includes(this.checking)) {
+		if (this.checking && entries.includes(this.checking) &&
+			Date.now() - (this.checkStarts.get(this.checking) ?? 0) < replaceCheckMs) {
 			this.aborts.get(this.checking)?.abort();
 		}
 		this.next();
@@ -590,6 +596,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			this.queue.delete(entry);
 			if (isCheck) {
 				this.checking = entry;
+				this.checkStarts.set(entry, this.checkStarts.get(entry) ?? Date.now());
 			} else {
 				this.running++;
 				this.traces.get(entry)?.abort();
@@ -607,6 +614,9 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 				waiters.forEach((resolve) => resolve());
 				if (isCheck) {
 					this.checking = undefined;
+					if (!abort.signal.aborted) {
+						this.checkStarts.delete(entry);
+					}
 				} else {
 					this.running--;
 				}
@@ -786,6 +796,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private async check(root: string, folder: string, signal: AbortSignal): Promise<void> {
 		const project = projectOf(folder);
 		const version = compiler.version;
+		const before = new Map(vscode.window.visibleTextEditors.map(({ document }) =>
+			[normalizeFsPath(document.uri.fsPath), readText(document.uri.fsPath)]));
 		const result = await runCheck(root, strictPath(project, folder), project, signal);
 		if (signal.aborted) {
 			return;
@@ -802,18 +814,20 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			vscode.workspace.getConfiguration('strict').get<boolean>('checkExistingMethods', true));
 		const files = new Map([...this.files].filter((file) => normalizeFsPath(path.dirname(file)) === normalizeFsPath(folder)).
 			concat(issues.map((issue) => issue.file)).map((file) => [normalizeFsPath(file), file]));
-		const diagnostics = [...files].map(([key, file]) => {
-			const source = readText(file);
-			return [vscode.Uri.file(file), issues.filter((issue) => normalizeFsPath(issue.file) === key).map((issue) => {
-				const diagnostic = new vscode.Diagnostic(lineRange(source, issue.line), issue.target,
-					issue.isHint ? vscode.DiagnosticSeverity.Information : vscode.DiagnosticSeverity.Error);
-				diagnostic.code = issue.rule;
-				return polishDiagnostic(diagnostic, vscode.Uri.file(file), root);
-			})] as const;
-		});
 		afterTyping(`checks ${folder}`, () => {
-			diagnostics.forEach(([uri, found]) => {
-				this.checked.set(normalizeFsPath(uri.fsPath), found);
+			files.forEach((file, key) => {
+				const uri = vscode.Uri.file(file);
+				const source = readText(file);
+				this.checked.set(key, issues.filter((issue) => normalizeFsPath(issue.file) === key).flatMap((issue) => {
+					const line = movedLine(before.get(key) ?? source, source, issue.line);
+					if (line === undefined) {
+						return [];
+					}
+					const diagnostic = new vscode.Diagnostic(lineRange(source, line), issue.target,
+						issue.isHint ? vscode.DiagnosticSeverity.Information : vscode.DiagnosticSeverity.Error);
+					diagnostic.code = issue.rule;
+					return polishDiagnostic(diagnostic, uri, root);
+				}));
 				this.showChecks(uri);
 			});
 			this.next();
