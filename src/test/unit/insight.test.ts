@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import {
 	calledMethods, constructors, expectedType, fits, inlayHints, memberTooltip, semanticTokens, typeText
 } from '../../insightModel';
-import { parseType, scopeAt } from '../../strictIndex';
+import { parseType, scopeAt, StrictType } from '../../strictIndex';
 import { list, types } from './strictIndex.test';
 
 const iterator = parseType('C:/Strict/Iterator.strict',
@@ -25,6 +25,16 @@ const shifts = parseType('C:/Code/Shifts.strict', shiftsLines.join('\n'));
 const all = [shifts, ...types, iterator, boolean];
 
 suite('insight', () => {
+	test('colours and hints of a line look at every type of a large workspace once, not once per name', () => {
+		let asked = 0;
+		const others = Array.from({ length: 1000 }, (_, index): StrictType => Object.defineProperty(
+			{ ...parseType(`C:/Code/Other${index}.strict`, 'has number') }, 'name', { get: () => { asked++; return `Other${index}`; } }));
+		const workspace = [shifts, ...others, ...types, iterator, boolean];
+		assert.deepStrictEqual(semanticTokens(shiftsLines, shifts, workspace), semanticTokens(shiftsLines, shifts, all));
+		assert.deepStrictEqual(inlayHints(shiftsLines, shifts, workspace), inlayHints(shiftsLines, shifts, all));
+		assert.ok(asked <= 10 * others.length, `${asked} names of ${others.length} types`);
+	});
+
 	test('inlayHints show types of locals and loop variables, parameter and member names without colons', () => {
 		const rangeLines = [
 			'Pilot(level Number) Number',

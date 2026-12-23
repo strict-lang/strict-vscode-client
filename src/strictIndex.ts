@@ -23,6 +23,8 @@ const skippedFolders = new Set(['node_modules', 'bin', 'obj', 'out']);
 export const keywords = new Set(['and', 'constant', 'else', 'for', 'from', 'if', 'in', 'is', 'mutable', 'not', 'or',
 	'return', 'then', 'to', 'with', 'xor']);
 const visibleCache = new WeakMap<StrictType[], Map<string, StrictType[]>>();
+const entriesCache = new WeakMap<StrictType, Entry[]>();
+const namedCache = new WeakMap<StrictType[], Map<string, StrictType>>();
 
 export function parseType(file: string, text: string): StrictType {
 	const source = text.replace(/^﻿/, '');
@@ -131,13 +133,29 @@ export function typeNamed(typeText: string, types: StrictType[]): Resolved | und
 	if ((base === 'Mutable' || base === 'Slow') && generic) {
 		return typeNamed(generic[2], types);
 	}
-	const type = types.find((candidate) => candidate.name === base);
+	const named = firstNamed(types);
+	const type = named.get(base);
 	if (type) {
 		return { type, element: generic?.[2] };
 	}
-	const single = base.endsWith('s') ? types.find((candidate) => candidate.name === base.slice(0, -1)) : undefined;
-	const list = types.find((candidate) => candidate.name === 'List');
+	const single = base.endsWith('s') ? named.get(base.slice(0, -1)) : undefined;
+	const list = named.get('List');
 	return single && list ? { type: list, element: single.name } : undefined;
+}
+
+/** The first type of each name, built once for the same array because typeNamed asks thousands of times per file. */
+function firstNamed(types: StrictType[]): Map<string, StrictType> {
+	let named = namedCache.get(types);
+	if (!named) {
+		named = new Map();
+		for (const type of types) {
+			if (!named.has(type.name)) {
+				named.set(type.name, type);
+			}
+		}
+		namedCache.set(types, named);
+	}
+	return named;
 }
 
 /** Types in the order Strict finds them from file: its own package, then outward through each parent package, so typeNamed
@@ -529,8 +547,10 @@ export function membersOf(resolved: Resolved, types: StrictType[]): Entry[] {
 }
 
 function entries(type: StrictType): Entry[] {
-	return [...type.members.map((member) => ({ owner: type, name: member.name, member })),
+	const known = entriesCache.get(type) ?? [...type.members.map((member) => ({ owner: type, name: member.name, member })),
 		...type.methods.filter((method) => isNamed(method.name)).map((method) => ({ owner: type, name: method.name, method }))];
+	entriesCache.set(type, known);
+	return known;
 }
 
 // Bodyless native types also count as traits.
@@ -600,7 +620,18 @@ export function strictFiles(folder: string): string[] {
 	} catch {
 		return [];
 	}
-	return entries.flatMap((entry) => entry.isDirectory()
-		? entry.name.startsWith('.') || skippedFolders.has(entry.name) ? [] : strictFiles(path.join(folder, entry.name))
+	return entries.flatMap((entry) => entry.isDirectory() ? isSkipped(entry.name) ? [] : strictFiles(path.join(folder, entry.name))
 		: entry.name.endsWith('.strict') ? [path.join(folder, entry.name)] : []);
+}
+
+/** strictFiles in the same order without blocking the editor meanwhile. */
+export async function strictFilesAsync(folder: string): Promise<string[]> {
+	const entries = await fs.promises.readdir(folder, { withFileTypes: true }).catch(() => []);
+	return (await Promise.all(entries.map(async (entry) => entry.isDirectory()
+		? isSkipped(entry.name) ? [] : strictFilesAsync(path.join(folder, entry.name))
+		: entry.name.endsWith('.strict') ? [path.join(folder, entry.name)] : []))).flat();
+}
+
+function isSkipped(folderName: string): boolean {
+	return folderName.startsWith('.') || skippedFolders.has(folderName);
 }
