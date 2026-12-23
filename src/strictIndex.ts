@@ -4,7 +4,8 @@ import { normalizeFsPath } from './paths';
 import { closingBracket, discoverStrictTests, typeNameFromPath } from './scrunchDiscover';
 export { closingBracket } from './scrunchDiscover';
 
-export type StrictParameter = { name: string; type: string; optional: boolean };
+/** `value` is the default of a parameter without a written type, `type` is only known for literals and constructors then. */
+export type StrictParameter = { name: string; type: string; optional: boolean; value?: string };
 export type StrictMember = { name: string; type: string; line: number; text: string; lines?: string[] };
 export type StrictMethod = { name: string; header: string; line: number; endLine: number; parameters: StrictParameter[];
 	returns: string; tests: string[]; implementation: string[] };
@@ -13,12 +14,16 @@ export type StrictType = { name: string; file: string; members: StrictMember[]; 
 export type Resolved = { type: StrictType; element?: string; isType?: boolean };
 export type Entry = { owner: StrictType; name: string; method?: StrictMethod; member?: StrictMember };
 /** `loops` are the iterables of the `for` loops around a line (innermost last), the loops without `in` set `value`. */
-export type Local = { keyword: string; expression: string; loops: string[] };
+export type Local = { keyword: string; expression: string; loops: string[]; part?: number };
+/** `part` is the position of the name in `for width, height in sizes`, naming the parts of each element. */
+export type Declared = { keyword: string; name: string; expression: string; part?: number };
 export type Scope = { types: StrictType[]; own: StrictType; method?: StrictMethod;
 	locals: Map<string, Local>; loops: string[] };
 
 const memberLine = /^(has|constant|mutable) (\S+)(?: (.*))?$/;
 const explicitType = /^[A-Z][\w/]*(\([^)]*\))?/;
+/** Lines looked back for the start of a statement, longer ones are tables. */
+const longestStatement = 60;
 const skippedFolders = new Set(['node_modules', 'bin', 'obj', 'out']);
 export const keywords = new Set(['and', 'constant', 'else', 'for', 'from', 'if', 'in', 'is', 'mutable', 'not', 'or',
 	'return', 'then', 'to', 'with', 'xor']);
@@ -72,8 +77,8 @@ export function parseType(file: string, text: string): StrictType {
 			parameters: parameters.map((parameter) => {
 				const [parameterName, ...typeAndDefault] = parameter.split(' ');
 				const typeText = typeAndDefault.join(' ');
-				return { name: parameterName, type: declaredType(parameterName, typeText, name, members),
-					optional: typeText.includes('= ') };
+				const type = declaredType(parameterName, typeText, name, members);
+				return { name: parameterName, type, optional: typeText.includes('= '), ...typeText.startsWith('= ') ? { value: typeText.slice(2) } : {} };
 			}),
 			tests, implementation: lines.slice(method.lineNumber + 1, endLine + 1).filter((line) => line.trim()).slice(tests.length)
 		};
@@ -179,7 +184,7 @@ export function visibleFrom(file: string, types: StrictType[]): StrictType[] {
 }
 
 /** A declaration on this line: `name = expression` (a let), `constant` or `mutable`, or `for name in`. */
-export function localOf(line: string): { keyword: string; name: string; expression: string } | undefined {
+export function localOf(line: string): Declared | undefined {
 	const declared = /^\t*(constant|mutable|for) (\w+) (?:=|in) (.+)$/.exec(line);
 	if (declared) {
 		return { keyword: declared[1], name: declared[2], expression: declared[3] };
@@ -188,8 +193,45 @@ export function localOf(line: string): { keyword: string; name: string; expressi
 	return assigned ? { keyword: 'let', name: assigned[1], expression: assigned[2] } : undefined;
 }
 
+/** The names declared on this line, `for y, x in Height, Width` has two. */
+export function localsOf(line: string): Declared[] {
+	const loop = /^\t*for (\w+(?:, \w+)+) in (.+)$/.exec(line);
+	const local = loop ? undefined : localOf(line);
+	const iterables = loop ? splitArguments(loop[2]) : [];
+	return !loop ? local ? [local] : [] : loop[1].split(', ').map((name, index) => iterables.length > 1
+		? { keyword: 'for', name, expression: iterables[index] ?? '' } : { keyword: 'for', name, expression: loop[2], part: index });
+}
+
+/** The first line of the statement line belongs to, several lines are one while a bracket is open. */
+export function statementStart(lines: string[], line: number): number {
+	let first = line;
+	while (first > 0 && line - first < longestStatement && /^[\t )]/.test(lines[first])) {
+		first--;
+	}
+	let start = first;
+	for (let index = first, open = 0; index < line; index++) {
+		open += bracketBalance(lines[index]);
+		if (open <= 0) {
+			open = 0;
+			start = index + 1;
+		}
+	}
+	return start;
+}
+
+/** The statement up to character of line as one line. */
+export function statementBefore(lines: string[], line: number, character: number): string {
+	const text = (lines[line] ?? '').slice(0, character);
+	const start = statementStart(lines, line);
+	return start === line ? text : joined([...lines.slice(start, line), text]);
+}
+
+function joined(lines: string[]): string {
+	return lines.reduce((all, line) => all + (/^\s*[.)]/.test(line) || all.endsWith('(') ? '' : ' ') + line.trim());
+}
+
 /** localOf when the line introduces that name. A later `name =` assigns a mutable, member, parameter or `logger`. */
-export function introducedLocal(line: string, scope: Scope): { keyword: string; name: string; expression: string } | undefined {
+export function introducedLocal(line: string, scope: Scope): Declared | undefined {
 	const local = localOf(line);
 	const known = local?.keyword === 'let' && (scope.locals.has(local.name) || local.name === 'value' || local.name === 'index' ||
 		local.name === 'logger' || scope.own.members.some((member) => member.name === local.name) ||
@@ -200,23 +242,43 @@ export function introducedLocal(line: string, scope: Scope): { keyword: string; 
 /** Names known at line, its own declaration only withLine (hover and hints on it), not inside its initializer. */
 export function scopeAt(types: StrictType[], own: StrictType, lines: string[], line: number, withLine = false): Scope {
 	const method = own.methods.find((candidate) => candidate.line < line && line <= candidate.endLine);
+	const statement = method ? Math.max(statementStart(lines, line), method.line + 1) : line;
 	const locals = new Map<string, Local>();
 	const loops: Array<{ indent: number; iterable: string }> = [];
 	const iterables = () => loops.map((loop) => loop.iterable);
-	(method ? lines.slice(method.line + 1, line + 1) : []).forEach((text, index, body) => {
+	const body = method ? statements(lines, method.line + 1, statement, method.endLine) : [];
+	body.forEach((text, index) => {
 		const indent = /^\t*/.exec(text)![0].length;
 		const isLine = index === body.length - 1;
 		while (text && loops.length > 0 && loops[loops.length - 1].indent >= indent) {
 			loops.pop();
 		}
-		const local = introducedLocal(text, { types, own, method, locals, loops: iterables() });
-		if (local && (withLine || !isLine)) {
-			locals.set(local.name, { keyword: local.keyword, expression: local.expression, loops: iterables() });
-		} else if (!local && !isLine && /^\t+for\b/.test(text)) {
+		const known = localsOf(text);
+		const introduced = known.length > 1 ? known : introducedLocal(text, { types, own, method, locals, loops: iterables() }) ?? [];
+		const added = [introduced].flat();
+		if (withLine || !isLine) {
+			added.forEach((local) => locals.set(local.name, { keyword: local.keyword, expression: local.expression, loops: iterables(),
+				part: local.part }));
+		}
+		if (added.length === 0 && !isLine && /^\t+for\b/.test(text)) {
 			loops.push({ indent, iterable: text.trim().slice(4) });
 		}
 	});
 	return { types, own, method, locals, loops: iterables() };
+}
+
+/** The statements from first to the one starting at last as one line each. */
+function statements(lines: string[], first: number, last: number, end: number): string[] {
+	const found: string[] = [];
+	for (let start = first; start <= last;) {
+		let next = start + 1;
+		for (let open = bracketBalance(lines[start]); open > 0 && next <= end; next++) {
+			open += bracketBalance(lines[next]);
+		}
+		found.push(joined(lines.slice(start, next)));
+		start = next;
+	}
+	return found;
 }
 
 /** Type of an expression, chain like `vector.Normalize.X`, `"hi".Length`, `numbers(0)` or `(a + b).Floor`. */
@@ -261,20 +323,60 @@ export function resolve(chain: string, scope: Scope, depth = 0): Resolved | unde
 	if (expression.startsWith('-') && !/^-\d/.test(expression)) {
 		return resolve(expression.slice(1), scope, depth + 1);
 	}
-	const [first, ...rest] = splitChain(expression);
-	let current = resolveFirst(first, scope, depth);
-	for (const segment of rest) {
-		const [, name, call] = /^(\w+)(\(.*\))?$/s.exec(segment) ?? [];
-		const entry = current && membersOf(current, scope.types).find((candidate) => candidate.name === name);
-		current = entry?.method ? returned(entry.method, current!, scope.types)
-			: entry?.member && indexed(memberResolved(entry.member, entry.owner, scope.types, depth + 1), call, scope.types);
+	const segments = splitChain(expression);
+	if (segments[0] === 'outer') {
+		const type = scope.loops.length === 0 ? typeNamed(called(segments[1] ?? '').name, scope.types)?.type : undefined;
+		if (type) {
+			return resolve([segments[1], ...segments.slice(2)].join('.'), { ...scope, own: { ...scope.own, methods: [], members: [] },
+				method: undefined, locals: new Map() }, depth + 1);
+		}
+		const outer = { ...scope, loops: scope.loops.slice(0, -1) };
+		return resolve(segments.slice(1).join('.') || 'value', outer, depth + 1);
+	}
+	let current = resolveFirst(segments[0], scope, depth);
+	for (const segment of segments.slice(1)) {
+		const { name, calls } = called(segment);
+		const entry = current && calledEntry(membersOf(current, scope.types), name, calls);
+		current = entry && entryResolved(entry, current!, calls, scope.types, depth);
 	}
 	return current;
 }
 
+/** `name(4)(5)` as its name and what is in each of its brackets. */
+function called(segment: string): { name: string; calls: string[] } {
+	const name = /^\w*/.exec(segment)![0];
+	const calls: string[] = [];
+	for (let rest = segment.slice(name.length); rest.startsWith('(');) {
+		const close = closingBracket(rest);
+		calls.push(rest.slice(1, close < 0 ? undefined : close));
+		rest = close < 0 ? '' : rest.slice(close + 1);
+	}
+	return { name, calls };
+}
+
+/** The member or method called name, of several methods the one taking that many arguments. */
+export function calledEntry(entries: Entry[], name: string, calls: string[]): Entry | undefined {
+	const named = entries.filter((entry) => entry.name === name);
+	const count = calls.length > 0 && named.length > 1 ? splitArguments(calls[0]).length : 0;
+	return count > 0 && named[0].method ? named.find((entry) => entry.method && entry.method.parameters.length >= count &&
+		entry.method.parameters.filter((parameter) => !parameter.optional).length <= count) ?? named[0] : named[0];
+}
+
+/** What entry of receiver gives, brackets which are no arguments take an element: `Sprites(1)`, `Tower(1, kind)(2)`. */
+function entryResolved(entry: Entry, receiver: Resolved, calls: string[], types: StrictType[], depth: number): Resolved | undefined {
+	return entry.method ? elementAfter(returned(entry.method, receiver, types), calls.slice(entry.method.parameters.length > 0 ? 1 : 0),
+		types) : elementAfter(memberResolved(entry.member!, entry.owner, types, depth + 1), calls, types);
+}
+
+function elementAfter(resolved: Resolved | undefined, indices: string[], types: StrictType[]): Resolved | undefined {
+	return indices.reduce((current: Resolved | undefined) => current?.element
+		? typeNamed(current.type.name === 'Dictionary' ? splitArguments(current.element)[1] ?? '' : current.element, types)
+		: iterated(current, types), resolved);
+}
+
 export function memberResolved(member: StrictMember, own: StrictType, types: StrictType[], depth = 0): Resolved | undefined {
 	const initializer = memberInitializer(member);
-	if ((!member.type || member.type === 'List') && initializer && depth <= 20) {
+	if ((!member.type || member.type === 'List' || !typeNamed(member.type, types)) && initializer && depth <= 20) {
 		const scope: Scope = { types: visibleFrom(own.file, types), own, locals: new Map(), loops: [] };
 		const resolved = resolve(initializer, scope, depth + 1);
 		if (resolved) {
@@ -285,6 +387,9 @@ export function memberResolved(member: StrictMember, own: StrictType, types: Str
 }
 
 function memberInitializer(member: StrictMember): string | undefined {
+	if (member.lines && member.lines.length > 1 && !/^[^=]+= \($/.test(member.lines[0])) {
+		return /^[^=]+= (.+)$/.exec(joined(member.lines))?.[1];
+	}
 	if (member.lines && member.lines.length > 1) {
 		const first = member.lines.slice(1).map((line) => line.trim().replace(/,$/, '')).find((line) => line && line !== ')');
 		return first ? `(${first}, ${first})` : undefined;
@@ -424,9 +529,11 @@ function splitConversion(text: string): string | undefined {
 
 function binaryResult(operator: string, left: Resolved | undefined, right: () => Resolved | undefined, types: StrictType[]):
 	Resolved | undefined {
-	const method = left && membersOf(left, types).find((entry) => entry.name === operator)?.method;
-	if (method) {
-		return returned(method, left!, types);
+	const methods = left ? operators(left, operator, types) : [];
+	if (methods.length > 0) {
+		const other = methods.length > 1 ? right() : undefined;
+		return returned(methods.find((method) => typeNamed(method.parameters[0]?.type ?? '', types)?.type === other?.type) ??
+			methods[0], left!, types);
 	}
 	if (left?.type.name === 'Text' && operator === '+') {
 		return left;
@@ -452,6 +559,15 @@ function binaryResult(operator: string, left: Resolved | undefined, right: () =>
 	return undefined;
 }
 
+/** The methods for operator of the type, else of the one member it has. */
+function operators(resolved: Resolved, operator: string, types: StrictType[]): StrictMethod[] {
+	const named = (type: StrictType) => type.methods.filter((method) => method.name === operator && method.returns);
+	const members = resolved.type.members.filter((member) => member.text.startsWith('has '));
+	const own = named(resolved.type);
+	const lent = own.length === 0 && members.length === 1 ? typeNamed(members[0].type, types)?.type : undefined;
+	return lent ? named(lent) : own;
+}
+
 function splitChain(chain: string): string[] {
 	const number = /^-?\d+(\.\d+)?/.exec(chain)?.[0] ?? '';
 	const segments = [number];
@@ -470,55 +586,60 @@ function splitChain(chain: string): string[] {
 }
 
 function resolveFirst(segment: string, scope: Scope, depth: number): Resolved | undefined {
-	if (segment.startsWith('(') && closingBracket(segment) === segment.length - 1) {
-		const items = splitArguments(segment.slice(1, -1));
-		if (items.length === 0) {
-			return undefined;
-		}
-		if (items.length === 1) {
-			return resolve(items[0], scope, depth + 1);
+	const { name, calls } = called(segment);
+	if (segment.startsWith('(')) {
+		const items = splitArguments(calls[0]);
+		if (items.length <= 1) {
+			return items.length === 0 ? undefined : elementAfter(resolve(items[0], scope, depth + 1), calls.slice(1), scope.types);
 		}
 		const list = typeNamed('List', scope.types)?.type;
 		const element = resolve(items[0], scope, depth + 1);
-		return list ? { type: list, element: element ? element.element ? `${element.element}s` : element.type.name : undefined }
-			: undefined;
+		return list && elementAfter({ type: list, element: element ? element.element ? `${element.element}s` : element.type.name
+			: undefined }, calls.slice(1), scope.types);
 	}
 	if (/^(-?\d|"|(true|false)$)/.test(segment)) {
 		return typeNamed(valueType(segment, []), scope.types);
 	}
-	const [, name, call] = /^(\w+)(\(.*\))?$/s.exec(segment) ?? [];
 	if (!name) {
 		return undefined;
 	}
 	if (name === 'value' && scope.loops.length > 0) {
 		const loops = scope.loops.slice(0, -1);
-		return indexed(iterated(resolve(scope.loops[loops.length] || 'value', { ...scope, loops }, depth + 1), scope.types), call,
+		return elementAfter(iterated(resolve(scope.loops[loops.length] || 'value', { ...scope, loops }, depth + 1), scope.types), calls,
 			scope.types);
 	}
 	const parameter = scope.method?.parameters.find((candidate) => candidate.name === name);
 	const ownMember = scope.own.members.find((candidate) => candidate.name === name);
 	const declared = name === 'value' ? typeNamed(scope.own.name, scope.types)
 		: name === 'index' ? typeNamed('Number', scope.types)
-		: parameter ? typeNamed(parameter.type, scope.types)
+		: parameter ? typeNamed(parameter.type, scope.types) ??
+			(parameter.value ? instance(resolve(parameter.value, { ...scope, method: undefined, locals: new Map() }, depth + 1)) : undefined)
 		: ownMember ? memberResolved(ownMember, scope.own, scope.types, depth + 1)
 		: name === 'logger' && scope.method ? typeNamed('Logger', scope.types) : undefined;
 	const local = scope.locals.get(name);
 	const localType = local && resolve(local.expression, { ...scope, loops: local.loops }, depth + 1);
-	const value = declared ?? (local?.keyword === 'for' ? iterated(localType, scope.types) : localType);
+	const element = local?.keyword === 'for' ? iterated(localType, scope.types) : localType;
+	const value = declared ?? (local?.part === undefined ? element : partOf(element, local.part, scope.types, depth));
 	if (value) {
-		return indexed(value, call, scope.types);
+		return elementAfter(value, calls, scope.types);
 	}
-	const entry = membersOf({ type: scope.own }, scope.types).find((candidate) => candidate.name === name);
+	const entry = calledEntry(membersOf({ type: scope.own }, scope.types), name, calls);
 	if (entry) {
-		return entry.method ? returned(entry.method, { type: scope.own }, scope.types)
-			: indexed(memberResolved(entry.member!, entry.owner, scope.types, depth + 1), call, scope.types);
+		return entryResolved(entry, { type: scope.own }, calls, scope.types, depth);
 	}
 	const type = typeNamed(name, scope.types);
-	return type && { ...type, isType: !call };
+	return type && (calls.length === 0 ? { ...type, isType: true } : elementAfter({ ...type, isType: false }, calls.slice(1),
+		scope.types));
 }
 
-function indexed(resolved: Resolved | undefined, call: string | undefined, types: StrictType[]): Resolved | undefined {
-	return call && resolved ? resolved.element ? typeNamed(resolved.element, types) : undefined : resolved;
+function instance(resolved: Resolved | undefined): Resolved | undefined {
+	return resolved && { type: resolved.type, element: resolved.element };
+}
+
+/** The type of the part of an element, `width` in `for width, height in sizes` is its first member. */
+function partOf(element: Resolved | undefined, part: number, types: StrictType[], depth: number): Resolved | undefined {
+	const members = element?.element ? [] : element?.type.members.filter((member) => member.text.startsWith('has ')) ?? [];
+	return members[part] ? memberResolved(members[part], element!.type, types, depth + 1) : iterated(element, types);
 }
 
 // Infer loop values from list elements or iterator declarations. Dictionary pairs and enum values remain unknown.

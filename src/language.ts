@@ -9,12 +9,12 @@ import {
 import { registerInsight } from './insight';
 import { calledMethods, expectedType, fits, memberTooltip, typeText } from './insightModel';
 import { registerNavigation } from './navigation';
-import { definitionAt, memberAt, nativeImplementation } from './navigationModel';
+import { definitionAt, memberAt, nativeImplementation, passedAt } from './navigationModel';
 import { compilerFile, displayPath, normalizeFsPath, strictDocumentSelector } from './paths';
 import { registerRefactorings } from './refactoringProviders';
 import {
-	callBefore, chainBefore, Entry, keywords, localOf, membersOf, parseType, resolve, Scope, scopeAt,
-	StrictMethod, StrictParameter, StrictType, typeNamed, visibleFrom
+	callBefore, chainBefore, Entry, keywords, localsOf, membersOf, parseType, resolve, Scope, scopeAt,
+	statementBefore, StrictMethod, StrictParameter, StrictType, typeNamed, visibleFrom
 } from './strictIndex';
 import { TypeFiles } from './typeFiles';
 
@@ -109,7 +109,7 @@ export class StrictLanguage implements vscode.Disposable {
 		const scope = this.scope(document, position.line);
 		const expected = expectedType(before, scope, position.line);
 		if (before.endsWith('.')) {
-			const chain = chainBefore(before.slice(0, -1));
+			const chain = chainBefore(statementBefore(document.getText().split(/\r?\n/), position.line, before.length - 1));
 			const receiver = resolve(chain, scope);
 			return receiver ? ranked(unique(membersOf(receiver, scope.types)).map((entry) =>
 				entryItem(entry, scope.types, this.root(), receiver.isType)), `${chain}.`, expected, scope) : anyMethodItems(scope.types);
@@ -152,12 +152,17 @@ export class StrictLanguage implements vscode.Disposable {
 		const word = document.getText(range);
 		const scope = this.scope(document, position.line, true);
 		const before = document.lineAt(position.line).text.slice(0, range.start.character);
-		const entry = memberAt({ file: document.fileName, text: document.getText() }, this.allTypes(), position.line,
-			position.character);
-		if (before.endsWith('.')) {
+		const source = { file: document.fileName, text: document.getText() };
+		const entry = memberAt(source, this.allTypes(), position.line, position.character);
+		const passed = passedAt(source, this.allTypes(), position.line, position.character);
+		if (passed?.method) {
+			return { range, entries: [], text: `${word} ${passed.method.parameters.find((known) => known.name === word)!.type}` };
+		}
+		if (/(?<!\bouter)\.$/.test(before) || passed) {
 			return { range, entries: entry ? [entry] : [] };
 		}
-		const parameter = scope.method?.parameters.find((candidate) => candidate.name === word);
+		const method = scope.method ?? (before ? scope.own.methods.find((candidate) => candidate.line === position.line) : undefined);
+		const parameter = method?.parameters.find((candidate) => candidate.name === word);
 		const local = scope.locals.get(word);
 		if (!parameter && !local && scope.method && (word === 'value' || word === 'index' || word === 'logger')) {
 			const type = resolve(word, scope);
@@ -166,9 +171,9 @@ export class StrictLanguage implements vscode.Disposable {
 		const type = local && resolve(word, scope);
 		const lines = document.getText().split(/\r?\n/);
 		const localLine = local && scope.method ? lines.findIndex((text, index) => index > scope.method!.line &&
-			localOf(text)?.name === word) : -1;
+			localsOf(text).some((declared) => declared.name === word)) : -1;
 		if (parameter || local) {
-			return { range, entries: [], line: parameter ? scope.method!.line : localLine, text: parameter ? `${word} ${parameter.type}`
+			return { range, entries: [], line: parameter ? method!.line : localLine, text: parameter ? `${word} ${parameter.type}`
 				: `${word}${type ? ` ${typeText(type)}` : ''} ${local!.keyword === 'for' ? 'in' : '='} ${local!.expression}` };
 		}
 		return entry ? { range, entries: [entry] } : { range, entries: [], type: typeNamed(word, scope.types)?.type };

@@ -2,7 +2,7 @@ import { indentUnit, withTabs } from './formatting';
 import { copiedFrom } from './implementations';
 import { typeNameFromPath } from './scrunchDiscover';
 import {
-	closingBracket, isNamed, localOf, membersOf, parseType, scopeAt, splitArguments, StrictType, typeNamed
+	closingBracket, isNamed, localsOf, membersOf, parseType, scopeAt, splitArguments, StrictType, typeNamed
 } from './strictIndex';
 
 /** Replaces range (start line, start character, end line, end character, zero based) with text. */
@@ -149,7 +149,7 @@ function pluralRename(lines: string[], line: number, name: string): Fix | undefi
 export function renamedPositions(lines: string[], line: number, name: string): Array<[number, number]> {
 	const method = parseType('', lines.join('\n')).methods.find((candidate) => candidate.line <= line && line <= candidate.endLine);
 	const isLocal = method !== undefined && (method.parameters.some((parameter) => parameter.name === name) ||
-		lines.slice(method.line + 1, method.endLine + 1).some((text) => localOf(text)?.name === name));
+		lines.slice(method.line + 1, method.endLine + 1).some((text) => localsOf(text).some((local) => local.name === name)));
 	const first = isLocal ? method.line : 0;
 	return lines.slice(first, isLocal ? method.endLine + 1 : undefined).flatMap((text, index) =>
 		[...text.matchAll(new RegExp(`\\b${name}\\b`, 'g'))].filter((match) => text.slice(0, match.index).split('"').length % 2 === 1)

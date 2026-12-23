@@ -2,8 +2,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { normalizeFsPath } from './paths';
 import {
-	chainBefore, Entry, isTrait, keywords, localOf, membersOf, parseType, resolve, Scope, scopeAt, StrictMethod,
-	StrictType, typeNamed, visibleFrom
+	callBefore, calledEntry, chainBefore, Entry, isTrait, keywords, localsOf, membersOf, parseType, resolve, Scope,
+	scopeAt, statementBefore, StrictMethod, StrictType, typeNamed,
+	visibleFrom
 } from './strictIndex';
 
 export type Source = { file: string; text: string };
@@ -13,7 +14,8 @@ export type NativeLocation = { file: string; line: number; preview?: string };
 /** A word using a target, `cells` for the type Cell, inside method (header, test or implementation) when in one. */
 export type Hit = { file: string; line: number; character: number; word: string; method?: StrictMethod; isTest: boolean };
 export type Edit = { file: string; line: number; character: number; length: number; text: string };
-type Word = { character: number; word: string; dotted: boolean };
+/** `isOuter` for `outer.Marker`, the type Marker also next to a method called like it. */
+type Word = { character: number; word: string; dotted: boolean; isOuter: boolean };
 
 const anyWord = '[A-Za-z_]\\w*';
 const reserved = new Set([...keywords, 'has', 'value', 'index', 'logger', 'true', 'false']);
@@ -28,11 +30,15 @@ export function targetAt(source: Source, types: StrictType[], line: number, char
 	if (!word || method?.line === line && word.character === 0) {
 		return word && { name: word.word, owner: own };
 	}
-	const declared = localOf(lines[line])?.name === word.word;
+	const argument = argumentAt(lines, line, word, scope);
+	if (argument) {
+		return { name: word.word, owner: argument.owner, method: argument.method };
+	}
+	const declared = localsOf(lines[line]).some((local) => local.name === word.word);
 	if (method && !word.dotted && (declared || scope.locals.has(word.word) || isParameter(method, word.word))) {
 		return { name: word.word, owner: own, method };
 	}
-	const entry = entryAt(lines[line], word, scope, line);
+	const entry = entryAt(lines, word, scope, line);
 	const named = typeNamed(word.word, scope.types);
 	const type = named?.element && named.type.name !== word.word ? typeNamed(named.element, scope.types)?.type : named?.type;
 	return entry ? { name: entry.name, owner: entry.owner } : type && !word.dotted ? { name: type.name, owner: type, isType: true }
@@ -47,7 +53,8 @@ export function definitionAt(source: Source, types: StrictType[], line: number, 
 		return undefined;
 	}
 	if (target.method) {
-		return localPlace(source, target.method, target.name);
+		return sameFile(source, target.owner) ? localPlace(source, target.method, target.name)
+			: { file: target.owner.file, line: target.method.line };
 	}
 	const native = nativeImplementation(target.owner, target.isType ? undefined : target.name);
 	return native ? { file: native.file, line: native.line } : declarationOf(target);
@@ -116,14 +123,43 @@ function findNativeFunction(file: string, typeName: string, methodName?: string)
 export function implementationsAt(source: Source, types: StrictType[], line: number, character: number):
 	Array<{ file: string; line: number }> {
 	const target = targetAt(source, types, line, character);
-	return !target ? [] : target.method ? [localPlace(source, target.method, target.name)] : implementationsOf(target, types);
+	return !target ? [] : target.method ? [definitionAt(source, types, line, character)!] : implementationsOf(target, types);
 }
 
 /** The member or method the word at character names, as hover shows it. */
 export function memberAt(source: Source, types: StrictType[], line: number, character: number): Entry | undefined {
 	const { own, lines } = parsed(source);
 	const word = wordAt(lines[line] ?? '', character);
-	return word && entryAt(lines[line], word, scopeAt(known(own, types), own, lines, line), line);
+	return word && entryAt(lines, word, scopeAt(known(own, types), own, lines, line), line);
+}
+
+/** The member or the method with the parameter the word at character passes by name: `Shift(3).Scaled(2, offset = 5)`. */
+export function passedAt(source: Source, types: StrictType[], line: number, character: number): Entry | undefined {
+	const { own, lines } = parsed(source);
+	const word = wordAt(lines[line] ?? '', character);
+	return word && argumentAt(lines, line, word, scopeAt(known(own, types), own, lines, line));
+}
+
+/** What word names in `Tower(1, kills = 3)`: the member of the called type or the parameter of the called method. */
+function argumentAt(lines: string[], line: number, word: Word, scope: Scope): Entry | undefined {
+	if (word.dotted || !/^ = /.test(lines[line].slice(word.character + word.word.length))) {
+		return undefined;
+	}
+	const before = statementBefore(lines, line, word.character);
+	const call = /[(,]\s*$/.test(before) ? callBefore(before) : undefined;
+	if (!call || methodAt(scope.own, line)?.line === line) {
+		return undefined;
+	}
+	const dot = call.callee.lastIndexOf('.');
+	const name = call.callee.slice(dot + 1);
+	const receiver = dot > 0 && call.callee !== `outer.${name}` ? resolve(call.callee.slice(0, dot), scope) : { type: scope.own };
+	const taking = (entry: Entry | undefined) => entry?.method?.parameters.some((parameter) => parameter.name === word.word)
+		? { ...entry, name: word.word } : undefined;
+	const passed = (receiver ? membersOf(receiver, scope.types) : []).filter((entry) => entry.name === name && taking(entry));
+	const type = dot < 0 || call.callee === `outer.${name}` ? typeNamed(name, scope.types)?.type : undefined;
+	const member = type?.members.find((candidate) => candidate.name === word.word);
+	return taking(calledEntry(passed, name, [])) ?? (member ? { owner: type!, name: word.word, member }
+		: taking(type?.methods.filter((method) => method.name === 'from').map((method) => ({ owner: type, name, method })).find(taking)));
 }
 
 function localPlace(source: Source, method: StrictMethod, name: string): { file: string; line: number } {
@@ -139,7 +175,7 @@ function declarationOf(target: Target): { file: string; line: number } {
 /** The line declaring a parameter (the method header) or local of method. */
 function localLine(lines: string[], method: StrictMethod, name: string): number {
 	const declaration = isParameter(method, name) ? method.line : lines.findIndex((text, line) => line > method.line &&
-		line <= method.endLine && localOf(text)?.name === name);
+		line <= method.endLine && localsOf(text).some((local) => local.name === name));
 	return declaration < 0 ? method.line : declaration;
 }
 
@@ -147,17 +183,32 @@ function localLine(lines: string[], method: StrictMethod, name: string): number 
 export function references(target: Target, sources: Source[], types: StrictType[]): Hit[] {
 	if (target.method) {
 		const source = sources.find((candidate) => sameFile(candidate, target.owner));
-		return source ? localHits(source, target.method, target.name) : [];
+		return source ? [...localHits(source, target.method, target.name, types), ...argumentHits(target, sources, types)] : [];
 	}
 	return target.isType ? typeHits(target.owner, sources, types) : memberHits(target, sources, types);
 }
 
 /** Uses of a parameter in its method, of a local from its declaration on (a member of that name may be used before). */
-function localHits(source: Source, method: StrictMethod, name: string): Hit[] {
+function localHits(source: Source, method: StrictMethod, name: string, types: StrictType[]): Hit[] {
 	const { own, lines } = parsed(source);
 	const first = localLine(lines, method, name);
-	return lines.slice(first, method.endLine + 1).flatMap((text, offset) => wordsIn(text, name)
-		.filter((word) => !word.dotted).map((word) => hit(source.file, own, lines, first + offset, word)));
+	const scopeTypes = known(own, types);
+	return lines.slice(first, method.endLine + 1).flatMap((text, offset) => wordsIn(text, name).filter((word) => !word.dotted &&
+		!argumentAt(lines, first + offset, word, scopeAt(scopeTypes, own, lines, first + offset))).map((word) =>
+		hit(source.file, own, lines, first + offset, word)));
+}
+
+/** Calls passing the parameter target by name. */
+function argumentHits(target: Target, sources: Source[], types: StrictType[]): Hit[] {
+	return !isParameter(target.method, target.name) ? [] : sources.filter((source) => source.text.includes(`${target.name} = `))
+		.flatMap((source) => {
+			const { own, lines } = parsed(source);
+			const scopeTypes = known(own, types);
+			return lines.flatMap((text, line) => wordsIn(text, target.name).filter((word) => {
+				const argument = argumentAt(lines, line, word, scopeAt(scopeTypes, own, lines, line));
+				return argument?.method?.header === target.method!.header && sameFile(argument.owner, target.owner);
+			}).map((word) => hit(source.file, own, lines, line, word)));
+		});
 }
 
 function memberHits(target: Target, sources: Source[], types: StrictType[]): Hit[] {
@@ -165,7 +216,7 @@ function memberHits(target: Target, sources: Source[], types: StrictType[]): Hit
 		const { own, lines } = parsed(source);
 		const scopeTypes = known(own, types);
 		return lines.flatMap((text, line) => wordsIn(text, target.name).filter((word) => {
-			const entry = entryAt(text, word, scopeAt(scopeTypes, own, lines, line), line);
+			const entry = entryAt(lines, word, scopeAt(scopeTypes, own, lines, line), line);
 			return entry !== undefined && sameFile(entry.owner, target.owner);
 		}).map((word) => hit(source.file, own, lines, line, word)));
 	});
@@ -180,25 +231,32 @@ function typeHits(type: StrictType, sources: Source[], types: StrictType[]): Hit
 		const { own, lines } = parsed(source);
 		const scopeTypes = known(own, types);
 		const named = lines.flatMap((text, line) => wordsIn(text, type.name + plural).filter((word) => !word.dotted &&
-			!entryAt(text, word, scopeAt(scopeTypes, own, lines, line), line)).map((word) =>
+			!entryAt(lines, word, scopeAt(scopeTypes, own, lines, line), line)).map((word) =>
 			hit(source.file, own, lines, line, word)));
 		const members = own.members.filter((member) => isNamedAfter(member.name, member.type)).flatMap((member) =>
 			memberHits({ name: member.name, owner: own }, sources, types));
 		const parameters = own.methods.flatMap((method) => method.parameters.filter((parameter) =>
-			isNamedAfter(parameter.name, parameter.type)).flatMap((parameter) => localHits(source, method, parameter.name)));
+			isNamedAfter(parameter.name, parameter.type)).flatMap((parameter) => references({ name: parameter.name, owner: own, method }, sources, types)));
 		return [...named, ...members, ...parameters];
 	});
 }
 
 /** The member or method word refers to, none for parameters, locals and types, a type beats what a member type lends. */
-function entryAt(text: string, word: Word, scope: Scope, line: number): Entry | undefined {
+function entryAt(lines: string[], word: Word, scope: Scope, line: number): Entry | undefined {
+	const argument = argumentAt(lines, line, word, scope);
+	if (argument) {
+		return argument.member ? argument : undefined;
+	}
+	if (word.isOuter && scope.loops.length === 0 && typeNamed(word.word, scope.types)) {
+		return undefined;
+	}
 	const named = (entries: Entry[]) => entries.filter((entry) => entry.name === word.word);
 	if (!word.dotted) {
 		const found = scope.locals.has(word.word) || isParameter(methodAt(scope.own, line), word.word) ? []
 			: named(membersOf({ type: scope.own }, scope.types));
 		return found.find((entry) => entry.owner === scope.own) ?? (typeNamed(word.word, scope.types) ? undefined : found[0]);
 	}
-	const receiver = resolve(chainBefore(text.slice(0, word.character - 1)), scope);
+	const receiver = resolve(chainBefore(statementBefore(lines, line, word.character - 1)), scope);
 	// Unresolved members fall back to the only type that defines them.
 	const anywhere = () => named(scope.types.flatMap((type) => membersOf({ type }, [])));
 	const only = (entries: Entry[]) => entries.every((entry) => sameFile(entry.owner, entries[0].owner)) ? entries[0] : undefined;
@@ -228,7 +286,7 @@ function implicitDeclaration(target: Target): { line: number; character: number;
 export function nameError(target: Target, name: string, types: StrictType[]): string | undefined {
 	const taken = name !== target.name && (target.isType ? types.some((type) => type.name === name)
 		: [...membersOf({ type: target.owner }, types), ...target.method?.parameters ?? [],
-			...(target.method?.implementation ?? []).flatMap((line) => localOf(line) ?? [])].some((entry) => entry.name === name));
+			...(target.method?.implementation ?? []).flatMap(localsOf)].some((entry) => entry.name === name));
 	return !/^[A-Za-z][A-Za-z\d]{1,49}$/.test(name) || reserved.has(name)
 		? `${name} is no Strict name: 2-50 letters or digits, no keyword, value, index or logger`
 		: target.isType && !/^[A-Z]/.test(name) ? `Type names start upper case: ${name}`
@@ -239,7 +297,7 @@ export function nameError(target: Target, name: string, types: StrictType[]): st
 export function typeAt(source: Source, types: StrictType[], line: number, character: number): StrictType | undefined {
 	const { own, lines } = parsed(source);
 	const scope = { ...scopeAt(known(own, types), own, lines, line), method: methodAt(own, line) };
-	const resolved = resolve(chainBefore((lines[line] ?? '').slice(0, character)), scope);
+	const resolved = resolve(chainBefore(statementBefore(lines, line, character)), scope);
 	return resolved?.element ? typeNamed(resolved.element, scope.types)?.type : resolved?.type;
 }
 
@@ -282,7 +340,7 @@ export function calls(source: Source, line: number, types: StrictType[]): Array<
 		const scope = scopeAt(scopeTypes, own, lines, index);
 		const words = method.tests.includes(lines[index].trimStart()) ? [] : wordsIn(lines[index], anyWord);
 		for (const word of words) {
-			const entry = entryAt(lines[index], word, scope, index);
+			const entry = entryAt(lines, word, scope, index);
 			if (entry?.method) {
 				found.set(entry.method, { entry, hits: [...found.get(entry.method)?.hits ?? [],
 					hit(source.file, own, lines, index, word)] });
@@ -308,7 +366,8 @@ function known(own: StrictType, types: StrictType[]): StrictType[] {
 function wordsIn(text: string, pattern: string): Word[] {
 	const code = text.replace(/"(?:[^"\\]|\\.)*"/g, (literal) => ' '.repeat(literal.length));
 	return [...code.matchAll(new RegExp(`\\b${pattern}\\b`, 'g'))].map((match) =>
-		({ character: match.index!, word: match[0], dotted: code[match.index! - 1] === '.' }));
+		({ character: match.index!, word: match[0], dotted: /(?<!\bouter)\.$/.test(code.slice(0, match.index)),
+			isOuter: /\bouter\.$/.test(code.slice(0, match.index)) }));
 }
 
 function wordAt(text: string, character: number): Word | undefined {

@@ -228,4 +228,49 @@ suite('navigation', () => {
 			fs.rmSync(tempRoot, { recursive: true, force: true });
 		}
 	});
+
+	// found by looking up every name of two games: 1 of 30 had no definition
+	const place = [
+		['C:/Code/Number.strict', 'Absolute Number', '\tvalue'],
+		['C:/Code/List.strict', 'has iterator', 'has elements Generics', 'First Generic', '\telements(0)', 'Length Number', '\t2'],
+		['C:/Code/Iterator.strict', 'has length', 'for Iterator(Generic)'],
+		['C:/Code/Spot.strict', 'has left Number', 'has top Number', 'constant Home = Moved(1)', 'Moved(by Number, down = 0) Spot',
+			'\tSpot(1, 2).Moved(3, down = 1).left is 4', '\tSpot(left + by, top + down)', '-(other) Spot', '\tSpot(1, 2) - Spot(1, 2) is Spot(0, 0)',
+			'\tSpot(left - other.left, top - other.top)'],
+		['C:/Code/Marker.strict', 'has spot', 'has size = 1', 'Marker(times Number) Number', '\ttimes', 'Spots(from Number, to Number) List(Spot)',
+			'\t(spot, spot)', 'Wide(size Number) Number', '\tother = Marker(spot, size = size)', '\tother.Spots(1, 2)(0).left + Marker(',
+			'\t\tSpot(1, 2),', '\t\tsize = 3).spot.top', 'Far Number', '\t(spot - Spot(1, 2)).left + Spot.Home.top',
+			'Both Number', '\tfor first, second in (1, 2), (3, 4)', '\t\tfirst * second', 'Named Number', '\touter.Marker(spot, size = 2).size']
+	].map(([file, ...lines]) => ({ file, text: lines.join('\n') }));
+	const placeTypes = place.map((source) => parseType(source.file, source.text));
+	const marker = place[4];
+	const where = (line: number, word: string, last = false) => {
+		const text = marker.text.split('\n')[line];
+		const found = definitionAt(marker, placeTypes, line, last ? text.lastIndexOf(word) : text.indexOf(word));
+		return found && `${typeNameFromPath(found.file)}:${found.line}`;
+	};
+	const uses = (type: number, line: number, character: number) =>
+		references(targetAt(place[type], placeTypes, line, character)!, place, placeTypes).map((hit) =>
+			`${typeNameFromPath(hit.file)}:${hit.line}:${hit.character}`);
+
+	test('definition finds names after two brackets, operators, constants made by a method and in statements of several lines', () => {
+		assert.deepStrictEqual([where(8, 'left'), where(10, 'top'), where(12, 'left'), where(12, 'top')],
+			['Spot:0', 'Spot:1', 'Spot:0', 'Spot:1']);
+	});
+
+	test('definition finds both names of a loop and the type outer names next to a method called like it', () => {
+		assert.deepStrictEqual([where(15, 'first'), where(15, 'second'), where(17, 'Marker')], ['Marker:14', 'Marker:14', 'Marker:0']);
+	});
+
+	test('a name passed to a call is the member or parameter of the called one, its value the one here', () => {
+		assert.deepStrictEqual([where(7, 'size'), where(7, 'size', true), where(10, 'size')], ['Marker:1', 'Marker:6', 'Marker:1']);
+		const moved = definitionAt(place[3], placeTypes, 4, place[3].text.split('\n')[4].indexOf('down'));
+		assert.deepStrictEqual(moved, { file: 'C:/Code/Spot.strict', line: 3 });
+	});
+
+	test('references and rename take names passed to calls, a parameter of that name in the calling method stays', () => {
+		assert.deepStrictEqual(uses(4, 1, 5), ['Marker:1:4', 'Marker:7:22', 'Marker:10:2', 'Marker:17:20', 'Marker:17:30']);
+		assert.deepStrictEqual(uses(4, 6, 6), ['Marker:6:5', 'Marker:7:29']);
+		assert.deepStrictEqual(uses(3, 3, 18), ['Spot:3:17', 'Spot:5:23', 'Spot:4:21']);
+	});
 });
