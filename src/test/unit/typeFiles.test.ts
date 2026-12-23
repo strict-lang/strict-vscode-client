@@ -1,0 +1,63 @@
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { TypeFiles } from '../../typeFiles';
+
+suite('type files', () => {
+	let folder: string;
+	const write = (name: string, text: string) => {
+		fs.writeFileSync(path.join(folder, name), text);
+		return path.join(folder, name);
+	};
+	const names = (files: TypeFiles) => files.types().map((type) => `${type.name} ${type.members.map((member) => member.name).join(' ')}`);
+	setup(() => folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-types-')));
+	teardown(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+	test('a changed file is read again alone, the others are not scanned', () => {
+		const first = write('First.strict', 'has number\n');
+		write('Second.strict', 'has text\n');
+		const files = new TypeFiles(() => [folder]);
+		const [, second] = files.types();
+		assert.deepStrictEqual(names(files), ['First number', 'Second text']);
+		write('First.strict', 'has number\nhas other Text\n');
+		fs.utimesSync(first, new Date(), new Date(Date.now() + 2000));
+		write('Third.strict', 'has name\n');
+		files.changed(first);
+		assert.deepStrictEqual(names(files), ['First number other', 'Second text']);
+		assert.strictEqual(files.types()[1], second);
+	});
+
+	test('a file that came or went is found by scanning', () => {
+		const first = write('First.strict', 'has number\n');
+		const files = new TypeFiles(() => [folder]);
+		assert.deepStrictEqual(names(files), ['First number']);
+		write('Second.strict', 'has text\n');
+		files.reset();
+		assert.deepStrictEqual(names(files), ['First number', 'Second text']);
+		fs.unlinkSync(first);
+		files.changed(first);
+		assert.deepStrictEqual(names(files), ['Second text']);
+	});
+
+	test('unwatched folders are scanned in the background every 30 s, unchanged types keep their array', async () => {
+		write('First.strict', 'has number\n');
+		const files = new TypeFiles(() => [folder]);
+		const types = files.types();
+		const now = Date.now;
+		const later = async (seconds: number) => {
+			Date.now = () => now() + seconds * 1000;
+			try {
+				assert.strictEqual(files.types(), types);
+			} finally {
+				Date.now = now;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		};
+		await later(31);
+		assert.strictEqual(files.types(), types);
+		write('Second.strict', 'has text\n');
+		await later(62);
+		assert.deepStrictEqual(names(files), ['First number', 'Second text']);
+	});
+});

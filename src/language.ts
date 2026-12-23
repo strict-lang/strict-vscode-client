@@ -14,26 +14,29 @@ import { compilerFile, displayPath, normalizeFsPath, strictDocumentSelector } fr
 import { registerRefactorings } from './refactoringProviders';
 import {
 	callBefore, chainBefore, Entry, keywords, localOf, membersOf, parseType, resolve, Scope, scopeAt,
-	strictFiles, StrictMethod, StrictParameter, StrictType, typeNamed, visibleFrom
+	StrictMethod, StrictParameter, StrictType, typeNamed, visibleFrom
 } from './strictIndex';
+import { TypeFiles } from './typeFiles';
 
-const rescanMs = 30000;
 const cachedRuns = 100;
 type Found = { entries: Entry[]; type?: StrictType; line?: number; text?: string };
 
 /** Completion, hover, go to definition, signature help and symbols from the parsed .strict files of the workspace and of
  * the Strict folder; selected unfinished methods get suggestions, `strict check` reports duplicate bodies. */
 export class StrictLanguage implements vscode.Disposable {
-	private readonly parsed = new Map<string, { modified: number; type: StrictType }>();
 	private readonly runs = new Map<string, SharedRun>();
 	private readonly disposables: vscode.Disposable[];
-	private all: StrictType[] = [];
-	private scanned = 0;
+	private readonly files = new TypeFiles(() => {
+		const root = this.root();
+		return [...new Set([...workspacePaths(), ...(root ? [root] : [])].map(path.normalize))];
+	});
 
 	constructor(public readonly root: () => string | undefined, private readonly project: (file: string) => string) {
 		const watcher = vscode.workspace.createFileSystemWatcher('**/*.strict');
-		const rescan = () => this.scanned = 0;
-		this.disposables = [watcher, watcher.onDidCreate(rescan), watcher.onDidChange(rescan), watcher.onDidDelete(rescan),
+		const reset = () => this.files.reset();
+		this.disposables = [watcher, watcher.onDidCreate(reset), watcher.onDidDelete(reset),
+			watcher.onDidChange((uri) => this.files.changed(uri.fsPath)),
+			vscode.workspace.onDidChangeConfiguration((event) => { if (event.affectsConfiguration('strict.root')) { reset(); } }),
 			vscode.languages.registerCompletionItemProvider(strictDocumentSelector, { provideCompletionItems: (document, position,
 				_token, context) => this.complete(document, position, context.triggerCharacter) }, '.', ' '),
 			vscode.languages.registerHoverProvider(strictDocumentSelector,
@@ -59,36 +62,14 @@ export class StrictLanguage implements vscode.Disposable {
 		this.disposables.forEach((disposable) => disposable.dispose());
 	}
 
-	// Synchronous scans can block on large workspaces; use workspace.findFiles if needed.
 	public allTypes(): StrictType[] {
-		if (Date.now() - this.scanned > rescanMs) {
-			const root = this.root();
-			const folders = [...(vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath), ...(root ? [root] : [])];
-			const files = new Map([...new Set(folders.map(path.normalize))].flatMap(strictFiles).map((file) =>
-				[normalizeFsPath(file), file]));
-			this.all = [...files.values()].flatMap((file) => this.parsedType(file) ?? []);
-			this.scanned = Date.now();
-		}
-		return this.all;
+		return this.files.types();
 	}
 
 	private types(document: vscode.TextDocument): { own: StrictType; types: StrictType[] } {
 		const own = parseType(document.fileName, document.getText());
 		return { own, types: [own, ...visibleFrom(own.file, this.allTypes()).filter((type) =>
 			normalizeFsPath(type.file) !== normalizeFsPath(own.file))] };
-	}
-
-	private parsedType(file: string): StrictType | undefined {
-		try {
-			const modified = fs.statSync(file).mtimeMs;
-			const cached = this.parsed.get(file);
-			if (cached?.modified !== modified) {
-				this.parsed.set(file, { modified, type: parseType(file, fs.readFileSync(file, 'utf8')) });
-			}
-			return this.parsed.get(file)!.type;
-		} catch {
-			return undefined;
-		}
 	}
 
 	private scope(document: vscode.TextDocument, line: number, withLine = false): Scope {
@@ -247,7 +228,7 @@ export class StrictLanguage implements vscode.Disposable {
 		token?: vscode.CancellationToken): Promise<string[]> {
 		const source = document.getText();
 		const compiler = path.join(root, compilerFile);
-		const key = `${compiler}:${fs.statSync(compiler).mtimeMs}:${this.scanned}:${document.fileName}:${method.line}:${source}`;
+		const key = `${compiler}:${fs.statSync(compiler).mtimeMs}:${this.files.revision}:${document.fileName}:${method.line}:${source}`;
 		const passing = sharedRun(this.runs, key, () => token?.isCancellationRequested === true,
 			(isCancelled) => passingBodies(root, this.project(document.fileName), document.fileName, source, method, bodies,
 				isCancelled));
