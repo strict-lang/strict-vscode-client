@@ -69,7 +69,7 @@ const slowProcessMs = 1000;
 export const testErrorSource = 'strict test';
 
 export type ScrunchTester = {
-	testAll(files: string[]): void;
+	testAll(files: string[]): Promise<void>;
 	retest(files: string[], signal?: AbortSignal, withLines?: boolean): Promise<void>;
 	run(uri: Uri, methodName: string, signal?: AbortSignal): Promise<void>;
 	changed(file: string): void;
@@ -353,7 +353,7 @@ export class ScrunchController implements Disposable {
 		for (const uri of files) {
 			await this.discoverFile(uri);
 		}
-		this.tester.testAll(files.map((uri) => uri.fsPath));
+		await this.tester.testAll(files.map((uri) => uri.fsPath));
 	}
 
 	private async discoverFile(uri: Uri): Promise<void> {

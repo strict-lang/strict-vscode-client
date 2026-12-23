@@ -305,6 +305,17 @@ export function dependents(changed: string, sources: Map<string, string>): strin
 	return affected.slice(1);
 }
 
+/** Files to test again after changed: those whose passing run used it as Strict lists them (uses), the ones naming it first. For
+ * files without a valid list (uses is undefined: failed, changed since or never tested) dependents guesses. */
+export function affectedFiles(changed: string, sources: Map<string, string>, uses: (file: string) => boolean | undefined): string[] {
+	const used = new Map([...sources.keys()].filter((file) => file !== changed).map((file) => [file, uses(file)]));
+	const listed = [...used.keys()].filter((file) => used.get(file));
+	const name = new RegExp(`\\b${typeNameFromPath(changed)}\\b`);
+	const direct = listed.filter((file) => name.test(sources.get(file)!));
+	const guessed = [...used.values()].includes(undefined) ? dependents(changed, sources).filter((file) => used.get(file) === undefined) : [];
+	return [...direct, ...listed.filter((file) => !direct.includes(file)), ...guessed];
+}
+
 /** Whether a folder of file, a path relative to the workspace, is one of folders (strict.onDemandFolders). */
 export function isOnDemand(file: string, folders: string[]): boolean {
 	return path.dirname(file).split(/[\\/]/).some((folder) => folders.includes(folder));

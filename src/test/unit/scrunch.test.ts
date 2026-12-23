@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { parseType, typeNamed } from '../../strictIndex';
-import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath } from '../../scrunchCache';
+import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath, usesSource } from '../../scrunchCache';
 import { discoverStrictTests, isRunnableHeader, typeNameFromPath } from '../../scrunchDiscover';
 import {
 	enrichNotification,
@@ -462,7 +462,7 @@ suite('scrunch cache', () => {
 });
 
 suite('persistent test inputs', () => {
-	test('native cache survives reopening and invalidates on dependency edits, deletion and corruption', () => {
+	test('native cache survives reopening and invalidates on dependency edits, deletion and corruption', async () => {
 		const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-cache-'));
 		try {
 			const file = path.join(folder, 'Game.strict'), dependency = path.join(folder, 'Scène.strict');
@@ -478,19 +478,25 @@ suite('persistent test inputs', () => {
 			fs.mkdirSync(path.join(folder, 'obj'));
 			fs.writeFileSync(strictBinaryPath(file), Buffer.concat([header, Buffer.from('sources'), data]));
 			fs.writeFileSync(path.join(folder, process.platform === 'win32' ? 'strict.exe' : 'strict'), 'compiler');
-			const failed = failedInputs(folder, folder);
-			assert.strictEqual(failedInputs(folder, folder), failed);
+			const failed = await failedInputs(folder, folder);
+			assert.strictEqual(await failedInputs(folder, folder), failed);
 			const first = cachedInputs(file, folder, file);
 			assert.ok(first);
 			assert.strictEqual(cachedInputs(file, folder, file), first);
+			assert.deepStrictEqual([dependency, path.join(folder, 'Other', 'Game.strict'), path.join(folder, 'Me.strict')].map((source) =>
+				usesSource(file, source)), [true, true, false]);
+			const stamps = new Map<string, string>();
+			assert.strictEqual(cachedInputs(file, folder, file, stamps), first);
 			fs.utimesSync(dependency, new Date(), new Date(Date.now() + 2000));
-			assert.notStrictEqual(failedInputs(folder, folder), failed);
+			assert.notStrictEqual(await failedInputs(folder, folder), failed);
 			const edited = cachedInputs(file, folder, file);
 			assert.ok(edited && edited !== first);
+			assert.strictEqual(cachedInputs(file, folder, file, stamps), first, 'files stamped together ask for a source once');
 			fs.unlinkSync(dependency);
 			assert.ok(![first, edited, undefined].includes(cachedInputs(file, folder, file)));
 			fs.writeFileSync(strictBinaryPath(file), 'broken');
 			assert.strictEqual(cachedInputs(file, folder, file), undefined);
+			assert.strictEqual(usesSource(file, dependency), undefined);
 		} finally { fs.rmSync(folder, { recursive: true, force: true }); }
 	});
 });

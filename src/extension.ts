@@ -10,13 +10,13 @@ import { DiagnosticHighlighter, polishDiagnostic } from './diagnostics';
 import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
-	checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
+	affectedFiles, checkIssues, crashLocation, crashText, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
 	nextProblem, Problem, runStrict, StrictRun, startProcess, stopProcess, testProcesses, testResults
 } from './nativeCompiler';
 import {
 	compilerFile, findStrictRoot, normalizeFsPath, projectFolder, resolveIn, rootArgument, strictNotFound, strictPath, strictRoots
 } from './paths';
-import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath } from './scrunchCache';
+import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath, usesSource } from './scrunchCache';
 import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDiscover';
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
 import { detectedTasks, nativeGame, runTargets, StrictTask, taskCommand } from './tasks';
@@ -231,16 +231,16 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private running = 0;
 	private holds = 0;
 	private revision = 0;
-	private readonly failedStamps = new Map<string, string>();
+	private readonly failedStamps = new Map<string, Promise<string>>();
 	private readonly cache: Record<string, { stamp: string; run: StrictRun; values?: LineValue[] }>;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(private readonly scrunch: () => ScrunchController, private readonly memento: vscode.Memento) {
 		this.cache = memento.get('strict.testResults', {});
 	}
-	private failedStamp(root: string, project: string): string {
-		let stamp = this.failedStamps.get(project);
-		if (!stamp) { stamp = failedInputs(project, root); this.failedStamps.set(project, stamp); }
+	private failedStamp(root: string, project: string): Promise<string> {
+		const stamp = this.failedStamps.get(project) ?? failedInputs(project, root).catch(() => '');
+		this.failedStamps.set(project, stamp);
 		return stamp;
 	}
 	private saveCache(): void {
@@ -257,19 +257,24 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	}
 
 // On-demand files run at startup only when their bytecode is newer than their source. Dependencies can invalidate it.
-	public testAll(files: string[]): void {
+	public async testAll(files: string[]): Promise<void> {
 		files.forEach((file) => this.files.add(file));
 		const automatic = files.filter((file) => !this.isOnDemand(file) || isNewer(strictBinaryPath(file), file));
 		const root = strictRoot();
+		const revision = this.revision;
+		const projects = new Set(automatic.filter((file) => (this.cache[file]?.run.exitCode ?? 0) !== 0).map(projectOf));
+		const failed = new Map(root ? await Promise.all([...projects].map(async (project) =>
+			[project, await this.failedStamp(root, project)] as const)) : []);
+		const stamps = new Map<string, string>();
 		const stale = automatic.filter((file) => {
 			if (!root) { return true; }
 			let saved = this.cache[file];
-			const stamp = cachedInputs(file, projectOf(file), path.join(root, compilerFile));
+			const stamp = cachedInputs(file, projectOf(file), path.join(root, compilerFile), stamps);
 			if (stamp && (!saved || saved.stamp !== stamp)) {
 				saved = this.cache[file] = { stamp, run: { exitCode: 0, output: `All tests passed in ${file}\n`, durationMs: 0 } };
 				this.saveCache();
 			}
-			if (!saved || saved.stamp !== (saved.run.exitCode === 0 ? stamp : this.failedStamp(root, projectOf(file)))) { return true; }
+			if (!saved || saved.stamp !== (saved.run.exitCode === 0 ? stamp : revision === this.revision && failed.get(projectOf(file)))) { return true; }
 			const results = testResults(readText(file), vscode.Uri.file(file).toString(), saved.run).map((result) => ({ ...result, cached: true }));
 			this.outcomes.set(file, results.every((result) => result.state === 1));
 			if (!this.outcomes.get(file)) {
@@ -333,9 +338,12 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 
 	public changed(file: string): void {
 		this.revision++; this.failedStamps.clear();
+		const isNew = !this.files.has(file);
 		this.files.add(file);
 		const sources = new Map([...this.files].map((known) => [known, readText(known)]));
-		this.enqueue([file, path.dirname(file), ...dependents(file, sources).filter((other) => !this.isOnDemand(other))], true);
+		const uses = (known: string) => !isNew && this.outcomes.get(known) && isNewer(strictBinaryPath(known), known)
+			? usesSource(known, file) : undefined;
+		this.enqueue([file, path.dirname(file), ...affectedFiles(file, sources, uses).filter((other) => !this.isOnDemand(other))], true);
 	}
 
 	public deleted(file: string): void {
@@ -539,8 +547,10 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		}
 		this.scrunch().applyResults(file, notifications, counts);
 		const stamp = result.exitCode === 0 ? cachedInputs(file, project, path.join(root, compilerFile))
-			: revision === this.revision && result.exitCode > 0 && !crash ? this.failedStamp(root, project) : undefined;
-		if (stamp) { this.cache[file] = { stamp, run: result }; this.saveCache(); } else { delete this.cache[file]; this.saveCache(); }
+			: revision === this.revision && result.exitCode > 0 && !crash ? await this.failedStamp(root, project) : undefined;
+		if (result.exitCode !== 0 && (revision !== this.revision || signal?.aborted)) {
+			delete this.cache[file]; this.saveCache();
+		} else if (stamp) { this.cache[file] = { stamp, run: result }; this.saveCache(); } else { delete this.cache[file]; this.saveCache(); }
 		this.valued.delete(file);
 		this.showValues();
 	}

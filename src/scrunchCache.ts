@@ -11,9 +11,9 @@ export function isStrictBinaryPath(filePath: string): boolean {
 	return filePath.toLowerCase().endsWith('.strictbinary');
 }
 
-/** Fingerprint of the sources the first ZIP entry (native source manifest) lists, as they are now: unchanged since a passing
- * run, Strict would answer from its cache. Its own stamps hash contents, only the names are read. Unknown formats miss cache. */
-export function cachedInputs(file: string, cwd: string, compiler: string): string | undefined {
+/** The sources Strict lists in the first ZIP entry of the bytecode cache of file, as numbers of 7 bits per byte: the length of the
+ * table, the number of names, each name as its length and characters, then stamps. Undefined for unknown formats. */
+function listedSources(file: string): Buffer | undefined {
 	let descriptor: number | undefined;
 	try {
 		descriptor = fs.openSync(strictBinaryPath(file), 'r');
@@ -23,10 +23,44 @@ export function cachedInputs(file: string, cwd: string, compiler: string): strin
 		const size = header.readUInt32LE(18), nameSize = header.readUInt16LE(26), extra = header.readUInt16LE(28);
 		if (size > 8 * 1024 * 1024 || nameSize !== 7) { return undefined; }
 		const entry = Buffer.alloc(nameSize + extra + size);
-		if (fs.readSync(descriptor, entry, 0, entry.length, 30) !== entry.length || entry.subarray(0, 7).toString() !== 'sources') {
-			return undefined;
+		return fs.readSync(descriptor, entry, 0, entry.length, 30) !== entry.length || entry.subarray(0, 7).toString() !== 'sources'
+			? undefined : entry.subarray(nameSize + extra);
+	} catch { return undefined; } finally { if (descriptor !== undefined) { fs.closeSync(descriptor); } }
+}
+
+/** Whether the last passing run of file used source (or a namesake in another folder), undefined when Strict lists nothing. */
+export function usesSource(file: string, source: string): boolean | undefined {
+	const data = listedSources(file);
+	const name = [...path.basename(source)].map((character) => character.codePointAt(0)!);
+	return data && (data.includes(sevenBits([name.length, ...name])) || data.includes(sevenBits(['/'.charCodeAt(0), ...name])));
+}
+
+function sevenBits(numbers: number[]): Buffer {
+	return Buffer.from(numbers.flatMap((number) => {
+		const bytes: number[] = [];
+		for (let rest = number; rest > 0; rest = Math.floor(rest / 128)) {
+			bytes.push(rest % 128 + (rest >= 128 ? 128 : 0));
 		}
-		const data = entry.subarray(nameSize + extra), integers: number[] = [];
+		return bytes;
+	}));
+}
+
+/** Fingerprint of the sources Strict lists for file, as they are now: unchanged since a passing run, Strict would answer from its
+ * cache. Its own stamps hash contents, only the names are read. stamps keeps the state of each source for the next files. */
+export function cachedInputs(file: string, cwd: string, compiler: string, stamps = new Map<string, string>()): string | undefined {
+	const data = listedSources(file);
+	if (!data) { return undefined; }
+	const stamp = (name: string) => {
+		const source = path.isAbsolute(name) ? name : `${cwd}/${name}`;
+		let known = stamps.get(source);
+		if (known === undefined) {
+			const stat = fs.statSync(source, { throwIfNoEntry: false });
+			stamps.set(source, known = `${stat?.mtimeMs ?? 0}:${stat?.size ?? -1}`);
+		}
+		return known;
+	};
+	try {
+		const integers: number[] = [];
 		let number = 0, scale = 1;
 		for (const byte of data) {
 			number += (byte % 128) * scale;
@@ -36,34 +70,34 @@ export function cachedInputs(file: string, cwd: string, compiler: string): strin
 		if (scale !== 1) { return undefined; }
 		const start = 1 + integers[0], count = integers[1], hash = createHash('sha256').update(data);
 		if (!count || integers.length < start + 1 + count) { return undefined; }
-		let position = 2;
+		let position = 2, listed = '';
 		for (let index = 0; index < count; index++) {
 			const length = integers[position++];
 			if (!Number.isInteger(length) || length < 1 || position + length > start) { return undefined; }
 			const name = String.fromCodePoint(...integers.slice(position, position + length));
 			position += length;
-			const stat = fs.statSync(path.resolve(cwd, name), { throwIfNoEntry: false });
-			hash.update(`${name}\0${stat?.mtimeMs ?? 0}:${stat?.size ?? -1}\0`);
+			listed += `${name}\0${stamp(name)}\0`;
 		}
-		if (position !== start) { return undefined; }
-		return hash.update(compiler).update(String(fs.statSync(compiler).mtimeMs)).digest('hex');
-	} catch { return undefined; } finally { if (descriptor !== undefined) { fs.closeSync(descriptor); } }
+		return position !== start ? undefined : hash.update(listed).update(compiler).update(stamp(compiler).split(':')[0]).digest('hex');
+	} catch { return undefined; }
 }
 
 /** Failed runs have no native success cache; conservatively watch project inputs until the next passing run. */
-export function failedInputs(project: string, root: string): string {
-	const hash = createHash('sha256');
-	const visit = (folder: string): void => {
-		for (const entry of fs.readdirSync(folder, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))) {
+export async function failedInputs(project: string, root: string): Promise<string> {
+	const visit = async (folder: string): Promise<string[]> => {
+		const entries = (await fs.promises.readdir(folder, { withFileTypes: true })).sort((left, right) =>
+			left.name < right.name ? -1 : 1);
+		return (await Promise.all(entries.map(async (entry): Promise<string[]> => {
 			const file = path.join(folder, entry.name);
 			if (entry.isDirectory()) {
-				if (/^[A-Z]/.test(entry.name) && !['Release', 'Debug', 'Tools', 'Backup'].includes(entry.name)) { visit(file); }
-			} else if (!/\.(strictbinary|exe|test|o|obj|ptx|log|wasm|data|html|js)$/i.test(entry.name)) {
-				const stat = fs.statSync(file); hash.update(file).update(`${stat.mtimeMs}:${stat.size}`);
+				return /^[A-Z]/.test(entry.name) && !['Release', 'Debug', 'Tools', 'Backup'].includes(entry.name) ? visit(file) : [];
 			}
-		}
+			if (/\.(strictbinary|exe|test|o|obj|ptx|log|wasm|data|html|js)$/i.test(entry.name)) { return []; }
+			const stat = await fs.promises.stat(file).catch(() => undefined);
+			return [`${file}${stat?.mtimeMs ?? 0}:${stat?.size ?? -1}`];
+		}))).flat();
 	};
-	visit(project); if (project !== root) { visit(root); }
-	hash.update(String(fs.statSync(path.join(root, process.platform === 'win32' ? 'strict.exe' : 'strict')).mtimeMs));
-	return hash.digest('hex');
+	const inputs = [await visit(project), project !== root ? await visit(root) : []].flat();
+	const compiler = await fs.promises.stat(path.join(root, process.platform === 'win32' ? 'strict.exe' : 'strict'));
+	return createHash('sha256').update(inputs.join('\n')).update(String(compiler.mtimeMs)).digest('hex');
 }

@@ -3,8 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, gitIgnored, isOnDemand, lineCounts, lineValues, nextProblem,
-	runProcess, startProcess, stopProcess, testProcesses, testResults
+	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, gitIgnored, isOnDemand, lineCounts, lineValues,
+	nextProblem, runProcess, startProcess, stopProcess, testProcesses, testResults
 } from '../../nativeCompiler';
 import { isIgnoredBy } from '../../paths';
 
@@ -435,5 +435,20 @@ suite('native compiler', () => {
 		]);
 		assert.deepStrictEqual(dependents('C:/Strict/Number.strict', sources),
 			['C:/Strict/Counter.strict', 'C:/Strict/Examples/Clock.strict']);
+	});
+
+	test('a change tests only files whose passing run used it, only files without one are guessed by name', () => {
+		const sources = new Map([
+			['Menu.strict', 'has art'],
+			['Failing.strict', 'has shop'],
+			['Comment.strict', 'Run\n\tlogger.Log("Menu")'],
+			['Game.strict', 'has shop'],
+			['Shop.strict', 'has menu Menu']
+		]);
+		const used = new Map([['Comment.strict', false], ['Game.strict', true], ['Shop.strict', true]]);
+		assert.deepStrictEqual(affectedFiles('Menu.strict', sources, (file) => used.get(file)), ['Shop.strict', 'Game.strict']);
+		sources.set('Failing.strict', 'has shop Shop');
+		assert.deepStrictEqual(affectedFiles('Menu.strict', sources, (file) => used.get(file)),
+			['Shop.strict', 'Game.strict', 'Failing.strict']);
 	});
 });
