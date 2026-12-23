@@ -40,6 +40,8 @@ suite('editing with the installed strict', function () {
 		await vscode.window.activeTextEditor!.edit((edit) => edit.replace(at, 'numbr'));
 		await until('The error', () => problems(document).length > 0, () => problems(document));
 		assert.match(problems(document).join('\n'), /^4 NameNotFound: .*numbr/);
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		assert.strictEqual(problems(document).length, 1, `test and check found the same error: ${problems(document).join(', ')}`);
 		const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', document.uri, at);
 		const change = actions.find((action) => action.title === 'Change to number');
 		assert.ok(change?.edit, actions.map((action) => action.title).join(', '));
@@ -79,12 +81,17 @@ suite('editing with the installed strict', function () {
 	});
 
 	test('hover shows the type, go to definition opens it', async () => {
-		fs.writeFileSync(path.join(folder, 'Usage.strict'), 'has adder\nFour Number\n\tUsage(Adder(2)).Four is 4\n\tadder.Twice\n');
+		fs.writeFileSync(path.join(folder, 'Usage.strict'), 'has adder\nFour Number\n\tUsage(Adder(2)).Four is 4\n\tadder.Twice\n' +
+			'More(times Number) Number\n\tUsage(Adder(2)).More(2) is 4\n\tadder.number * times\n');
 		const document = await open('Usage.strict');
 		const twice = new vscode.Position(3, 9);
 		const hovers = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', document.uri, twice);
-		const text = hovers.flatMap((hover) => hover.contents).map((content) => typeof content === 'string' ? content : content.value).join('\n');
-		assert.match(text, /Twice Number/);
+		const textOf = (shown: vscode.Hover[]) => shown.flatMap((hover) => hover.contents).map((content) =>
+			typeof content === 'string' ? content : content.value).join('\n');
+		assert.match(textOf(hovers), /Twice Number/);
+		const header = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', document.uri,
+			new vscode.Position(4, 6));
+		assert.match(textOf(header), /times Number/, 'a parameter in its own header');
 		const found = await vscode.commands.executeCommand<Array<vscode.Location | vscode.LocationLink>>('vscode.executeDefinitionProvider',
 			document.uri, twice);
 		assert.deepStrictEqual(found.map((target) => 'targetUri' in target ? [path.basename(target.targetUri.fsPath), target.targetRange.start.line]

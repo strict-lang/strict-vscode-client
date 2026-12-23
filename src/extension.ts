@@ -6,7 +6,8 @@ import * as vscode from 'vscode';
 import { registerCodeActionProvider } from './codeActions';
 import { registerRunLenses } from './codeLens';
 import { afterTyping, DecorationController, readSettings, registerDecorationLifecycle, showResultCommand } from './decorations';
-import { DiagnosticHighlighter, polishDiagnostic } from './diagnostics';
+import { diagnosticCode, DiagnosticHighlighter, polishDiagnostic } from './diagnostics';
+import { issueTarget } from './fixes';
 import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
@@ -248,6 +249,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private holds = 0;
 	private revision = 0;
 	private readonly failedStamps = new Map<string, Promise<string>>();
+	private readonly checked = new Map<string, vscode.Diagnostic[]>();
 	private readonly cache: Record<string, { stamp: string; run: StrictRun; values?: LineValue[] }>;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -382,7 +384,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		this.outcomes.delete(file);
 		this.retests.delete(file);
 		delete this.cache[file]; this.saveCache();
-		this.checks.delete(vscode.Uri.file(file));
+		this.checks.delete(vscode.Uri.file(file)); this.checked.delete(normalizeFsPath(file));
 		this.crashes.delete(vscode.Uri.file(file));
 	}
 
@@ -559,6 +561,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		}
 		afterTyping(`crashes ${file}`, () => {
 			setChanged(this.crashes, uri, diagnostic ? [diagnostic] : []);
+			this.showChecks(uri);
 			this.next();
 		});
 		if (crash) {
@@ -617,6 +620,14 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		}
 	}
 
+	/** What the last check found in uri without the error its test already shows there. */
+	private showChecks(uri: vscode.Uri): void {
+		const crash = this.crashes.get(uri)?.find((diagnostic) => !diagnostic.relatedInformation);
+		const isShown = (found: vscode.Diagnostic) => crash !== undefined && diagnosticCode(found) === diagnosticCode(crash) &&
+			found.range.start.line === crash.range.start.line && crash.message.includes(issueTarget(found.message).split(' ')[0]);
+		setChanged(this.checks, uri, (this.checked.get(normalizeFsPath(uri.fsPath)) ?? []).filter((found) => !isShown(found)));
+	}
+
 	private async check(root: string, folder: string, signal: AbortSignal): Promise<void> {
 		const project = projectOf(folder);
 		const result = await runStrict(root, ['check', strictPath(project, folder)], { cwd: project, signal });
@@ -641,7 +652,10 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			})] as const;
 		});
 		afterTyping(`checks ${folder}`, () => {
-			diagnostics.forEach(([uri, found]) => setChanged(this.checks, uri, found));
+			diagnostics.forEach(([uri, found]) => {
+				this.checked.set(normalizeFsPath(uri.fsPath), found);
+				this.showChecks(uri);
+			});
 			this.next();
 		});
 	}
