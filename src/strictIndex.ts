@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { normalizeFsPath } from './paths';
-import { closingBracket, discoverStrictTests, typeNameFromPath } from './scrunchDiscover';
+import { closingBracket, discoverStrictTests, textCharacter, typeNameFromPath, withoutTexts } from './scrunchDiscover';
 export { closingBracket } from './scrunchDiscover';
 
 /** `value` is the default of a parameter without a written type, `type` is only known for literals and constructors then. */
@@ -21,14 +21,21 @@ export type Scope = { types: StrictType[]; own: StrictType; method?: StrictMetho
 	locals: Map<string, Local>; loops: string[] };
 
 const memberLine = /^(has|constant|mutable) (\S+)(?: (.*))?$/;
-const explicitType = /^[A-Z][\w/]*(\([^)]*\))?/;
 /** Lines looked back for the start of a statement, longer ones are tables. */
 const longestStatement = 60;
 const skippedFolders = new Set(['node_modules', 'bin', 'obj', 'out']);
 export const keywords = new Set(['and', 'constant', 'else', 'for', 'from', 'if', 'in', 'is', 'mutable', 'not', 'or',
 	'return', 'then', 'to', 'with', 'xor']);
+/** The types each result of visibleFrom was ordered from, the next file orders those again. */
+const visibleOf = new WeakMap<StrictType[], StrictType[]>();
+/** What typesKnownTo made its types of, other files order all as before instead of anew after every key. */
+const knownOf = new WeakMap<StrictType[], { own: StrictType; stored: StrictType; all: StrictType[] }>();
 const visibleCache = new WeakMap<StrictType[], Map<string, StrictType[]>>();
 const entriesCache = new WeakMap<StrictType, Entry[]>();
+const lentCache = new WeakMap<StrictType[], Map<StrictMember, StrictType | undefined>>();
+const beingLent = new Set<StrictMember>();
+const folderCache = new WeakMap<StrictType, string[]>();
+const membersCache = new WeakMap<StrictType[], Map<StrictType, Entry[]>>();
 const namedCache = new WeakMap<StrictType[], Map<string, StrictType>>();
 
 export function parseType(file: string, text: string): StrictType {
@@ -86,8 +93,14 @@ export function parseType(file: string, text: string): StrictType {
 	return { name, file, members, methods };
 }
 
+/** The type written at the start of text, `List(List(Number))` in `List(List(Number)) = 5`. */
+function explicitType(text: string): string | undefined {
+	const name = /^[A-Z][\w/]*/.exec(text)?.[0];
+	return name && (text[name.length] === '(' ? text.slice(0, name.length + closingBracket(text.slice(name.length)) + 1) : name);
+}
+
 function declaredType(name: string, rest: string, own: string, members: StrictMember[], memberLines?: string[]): string {
-	const explicit = explicitType.exec(rest)?.[0];
+	const explicit = explicitType(rest);
 	const value = /^= (.+)$/.exec(rest)?.[1];
 	if (!explicit && memberLines && memberLines.length > 1 && value?.startsWith('(')) {
 		const firstItem = memberLines.slice(1).map((line) => line.trim().replace(/,$/, '')).find((line) => line && line !== ')');
@@ -100,11 +113,8 @@ function declaredType(name: string, rest: string, own: string, members: StrictMe
 
 function bracketBalance(text: string): number {
 	let balance = 0;
-	let inText = false;
-	for (let index = 0; index < text.length; index++) {
-		const character = text[index];
-		inText = character === '"' && text[index - 1] !== '\\' ? !inText : inText;
-		balance += inText ? 0 : character === '(' ? 1 : character === ')' ? -1 : 0;
+	for (const character of withoutTexts(text)) {
+		balance += character === '(' ? 1 : character === ')' ? -1 : 0;
 	}
 	return balance;
 }
@@ -116,18 +126,18 @@ export function valueType(value: string, members: StrictMember[]): string {
 }
 
 export function splitArguments(text: string): string[] {
-	const parts = [''];
+	const code = withoutTexts(text);
+	const parts: string[] = [];
 	let depth = 0;
-	let inText = false;
-	for (const character of text) {
-		inText = character === '"' ? !inText : inText;
-		depth += inText ? 0 : character === '(' ? 1 : character === ')' ? -1 : 0;
-		if (character === ',' && depth === 0 && !inText) {
-			parts.push('');
-		} else {
-			parts[parts.length - 1] += character;
+	let start = 0;
+	for (let index = 0; index < code.length; index++) {
+		depth += code[index] === '(' ? 1 : code[index] === ')' ? -1 : 0;
+		if (code[index] === ',' && depth === 0) {
+			parts.push(text.slice(start, index));
+			start = index + 1;
 		}
 	}
+	parts.push(text.slice(start));
 	return parts.map((part) => part.trim()).filter(Boolean);
 }
 
@@ -163,33 +173,60 @@ function firstNamed(types: StrictType[]): Map<string, StrictType> {
 	return named;
 }
 
+/** own as it is in the editor first, then the others of all visible from it. */
+export function typesKnownTo(own: StrictType, all: StrictType[]): StrictType[] {
+	const visible = visibleFrom(own.file, all);
+	const file = normalizeFsPath(own.file);
+	const stored = visible.find((type) => type.name === own.name && normalizeFsPath(type.file) === file);
+	const known = [own, ...visible.filter((type) => type !== stored)];
+	if (stored) {
+		knownOf.set(known, { own, stored, all });
+	}
+	return known;
+}
+
+function folderParts(type: StrictType): string[] {
+	const parts = folderCache.get(type) ?? normalizeFsPath(path.dirname(type.file)).split('/');
+	folderCache.set(type, parts);
+	return parts;
+}
+
 /** Types in the order Strict finds them from file: its own package, then outward through each parent package, so typeNamed
  * takes the namesake nearest to file. */
-export function visibleFrom(file: string, types: StrictType[]): StrictType[] {
+export function visibleFrom(file: string, all: StrictType[]): StrictType[] {
+	const types = visibleOf.get(all) ?? all;
 	const folder = normalizeFsPath(path.dirname(file));
 	const cache = visibleCache.get(types) ?? new Map<string, StrictType[]>();
 	visibleCache.set(types, cache);
+	const known = cache.has(folder) ? undefined : knownOf.get(types);
+	if (known) {
+		const visible = visibleFrom(file, known.all).map((type) => type === known.stored ? known.own : type);
+		visibleOf.set(visible, types);
+		cache.set(folder, visible);
+	}
 	if (!cache.has(folder)) {
 		const parts = folder.split('/');
 		const ranked = types.map((type) => {
-			const other = normalizeFsPath(path.dirname(type.file)).split('/');
+			const other = folderParts(type);
 			const index = parts.findIndex((part, partIndex) => part !== other[partIndex]);
 			return { type, shared: index < 0 ? parts.length : index, depth: other.length };
 		});
 		// A child package comes after the own one, Strict searches the direct types of a package before its children.
-		cache.set(folder, ranked.sort((first, second) => second.shared - first.shared || first.depth - second.depth)
-			.map((candidate) => candidate.type));
+		const visible = ranked.sort((first, second) => second.shared - first.shared || first.depth - second.depth)
+			.map((candidate) => candidate.type);
+		visibleOf.set(visible, types);
+		cache.set(folder, visible);
 	}
 	return cache.get(folder)!;
 }
 
 /** A declaration on this line: `name = expression` (a let), `constant` or `mutable`, or `for name in`. */
 export function localOf(line: string): Declared | undefined {
-	const declared = /^\t*(constant|mutable|for) (\w+) (?:=|in) (.+)$/.exec(line);
+	const declared = /^\t*(constant|mutable|for) (\w+) (?:= ?|in )(.+)$/.exec(line);
 	if (declared) {
 		return { keyword: declared[1], name: declared[2], expression: declared[3] };
 	}
-	const assigned = /^\t*(\w+) = (.+)$/.exec(line);
+	const assigned = /^\t*(\w+) = ?(.+)$/.exec(line);
 	return assigned ? { keyword: 'let', name: assigned[1], expression: assigned[2] } : undefined;
 }
 
@@ -256,7 +293,8 @@ export function scopeAt(types: StrictType[], own: StrictType, lines: string[], l
 		const known = localsOf(text);
 		const introduced = known.length > 1 ? known : introducedLocal(text, { types, own, method, locals, loops: iterables() }) ?? [];
 		const added = [introduced].flat();
-		if (withLine || !isLine) {
+		// In `for clip, file in Clips, clip.Files` the second one uses the first.
+		if (withLine || !isLine || known.length > 1) {
 			added.forEach((local) => locals.set(local.name, { keyword: local.keyword, expression: local.expression, loops: iterables(),
 				part: local.part }));
 		}
@@ -323,7 +361,8 @@ export function resolve(chain: string, scope: Scope, depth = 0): Resolved | unde
 	if (expression.startsWith('-') && !/^-\d/.test(expression)) {
 		return resolve(expression.slice(1), scope, depth + 1);
 	}
-	const segments = splitChain(expression);
+	// The nearest type of that name is used, whatever package is written before it.
+	const segments = splitChain(expression.replace(/^(?:[A-Z]\w*\/)+(?=[A-Z])/, ''));
 	if (segments[0] === 'outer') {
 		const type = scope.loops.length === 0 ? typeNamed(called(segments[1] ?? '').name, scope.types)?.type : undefined;
 		if (type) {
@@ -343,7 +382,7 @@ export function resolve(chain: string, scope: Scope, depth = 0): Resolved | unde
 }
 
 /** `name(4)(5)` as its name and what is in each of its brackets. */
-function called(segment: string): { name: string; calls: string[] } {
+export function called(segment: string): { name: string; calls: string[] } {
 	const name = /^\w*/.exec(segment)![0];
 	const calls: string[] = [];
 	for (let rest = segment.slice(name.length); rest.startsWith('(');) {
@@ -362,6 +401,18 @@ export function calledEntry(entries: Entry[], name: string, calls: string[]): En
 		entry.method.parameters.filter((parameter) => !parameter.optional).length <= count) ?? named[0] : named[0];
 }
 
+/** Whether calls after the name of entry are those of the type called like it: `Popup.Lost(3)` next to `Popup(size Number)`,
+ * `Bounty(level)` next to `Bounty Number`. */
+export function isTypeCalled(entry: Entry, calls: string[], types: StrictType[]): boolean {
+	const method = entry.method;
+	if (!method || !typeNamed(method.name, types) || typeNamed(method.name, types)!.type.name !== method.name) {
+		return false;
+	}
+	const count = calls.length > 0 ? splitArguments(calls[0]).length : 0;
+	return method.parameters.length === 0 ? count > 0 && !typeNamed(method.returns, types)?.element
+		: method.parameters.filter((parameter) => !parameter.optional).length > count;
+}
+
 /** What entry of receiver gives, brackets which are no arguments take an element: `Sprites(1)`, `Tower(1, kind)(2)`. */
 function entryResolved(entry: Entry, receiver: Resolved, calls: string[], types: StrictType[], depth: number): Resolved | undefined {
 	return entry.method ? elementAfter(returned(entry.method, receiver, types), calls.slice(entry.method.parameters.length > 0 ? 1 : 0),
@@ -376,7 +427,8 @@ function elementAfter(resolved: Resolved | undefined, indices: string[], types: 
 
 export function memberResolved(member: StrictMember, own: StrictType, types: StrictType[], depth = 0): Resolved | undefined {
 	const initializer = memberInitializer(member);
-	if ((!member.type || member.type === 'List' || !typeNamed(member.type, types)) && initializer && depth <= 20) {
+	const isDerived = /^\w+ \w+ = /.test(member.text) && !isConstructor(initializer);
+	if ((isDerived || !member.type || !typeNamed(member.type, types)) && initializer && depth <= 20) {
 		const scope: Scope = { types: visibleFrom(own.file, types), own, locals: new Map(), loops: [] };
 		const resolved = resolve(initializer, scope, depth + 1);
 		if (resolved) {
@@ -384,6 +436,12 @@ export function memberResolved(member: StrictMember, own: StrictType, types: Str
 		}
 	}
 	return member.type ? typeNamed(member.type, types) : undefined;
+}
+
+/** `Vector2(1, 2)`, not `Vector2(1, 2).Length` or `List(Vector2) + position`. */
+function isConstructor(value: string | undefined): boolean {
+	const name = /^[A-Z]\w*(?=\()/.exec(value ?? '')?.[0];
+	return name !== undefined && closingBracket(value!.slice(name.length)) === value!.length - name.length - 1;
 }
 
 function memberInitializer(member: StrictMember): string | undefined {
@@ -398,19 +456,15 @@ function memberInitializer(member: StrictMember): string | undefined {
 }
 
 function scanTopLevel(text: string, visit: (index: number, character: string) => boolean | void): void {
+	const code = withoutTexts(text);
 	let depth = 0;
-	let inText = false;
-	for (let index = 0; index < text.length; index++) {
-		const character = text[index];
-		inText = character === '"' && text[index - 1] !== '\\' ? !inText : inText;
-		if (inText) {
-			continue;
-		}
+	for (let index = 0; index < code.length; index++) {
+		const character = code[index];
 		if (character === '(') {
 			depth++;
 		} else if (character === ')') {
 			depth--;
-		} else if (depth === 0 && visit(index, character)) {
+		} else if (depth === 0 && character !== textCharacter && visit(index, character)) {
 			return;
 		}
 	}
@@ -489,7 +543,7 @@ function splitTopLevelOperators(text: string, targets: string[]): { parts: strin
 		if (!targets.includes(character) || index === 0) {
 			return;
 		}
-		if (character === '-' && !isBinaryMinus(text, index)) {
+		if (character === '-' && !isBinaryMinus(text, index) || character === '/' && /^\/[A-Z]/.test(text.slice(index, index + 2))) {
 			return;
 		}
 		parts.push(text.slice(start, index).trim());
@@ -571,15 +625,14 @@ function operators(resolved: Resolved, operator: string, types: StrictType[]): S
 function splitChain(chain: string): string[] {
 	const number = /^-?\d+(\.\d+)?/.exec(chain)?.[0] ?? '';
 	const segments = [number];
+	const code = withoutTexts(chain);
 	let depth = 0;
-	let inText = false;
-	for (const character of chain.slice(number.length)) {
-		inText = character === '"' ? !inText : inText;
-		depth += inText ? 0 : character === '(' ? 1 : character === ')' ? -1 : 0;
-		if (character === '.' && depth === 0 && !inText) {
+	for (let index = number.length; index < code.length; index++) {
+		depth += code[index] === '(' ? 1 : code[index] === ')' ? -1 : 0;
+		if (code[index] === '.' && depth === 0) {
 			segments.push('');
 		} else {
-			segments[segments.length - 1] += character;
+			segments[segments.length - 1] += chain[index];
 		}
 	}
 	return number ? segments : segments.slice(segments[0] ? 0 : 1);
@@ -624,12 +677,15 @@ function resolveFirst(segment: string, scope: Scope, depth: number): Resolved | 
 		return elementAfter(value, calls, scope.types);
 	}
 	const entry = calledEntry(membersOf({ type: scope.own }, scope.types), name, calls);
-	if (entry) {
+	const type = typeNamed(name, scope.types);
+	// A type beats what a member type lends.
+	if (entry && (entry.owner === scope.own || type?.type.name !== name) && !isTypeCalled(entry, calls, scope.types)) {
 		return entryResolved(entry, { type: scope.own }, calls, scope.types, depth);
 	}
-	const type = typeNamed(name, scope.types);
-	return type && (calls.length === 0 ? { ...type, isType: true } : elementAfter({ ...type, isType: false }, calls.slice(1),
-		scope.types));
+	const given = calls.length > 0 && ['List', 'Dictionary'].includes(name) && splitArguments(calls[0]).every((argument) =>
+		explicitType(argument) === argument && typeNamed(argument, scope.types)) ? calls[0] : undefined;
+	return type && (calls.length === 0 ? { ...type, isType: true } : elementAfter({ ...type, element: given, isType: false },
+		calls.slice(1), scope.types));
 }
 
 function instance(resolved: Resolved | undefined): Resolved | undefined {
@@ -638,12 +694,24 @@ function instance(resolved: Resolved | undefined): Resolved | undefined {
 
 /** The type of the part of an element, `width` in `for width, height in sizes` is its first member. */
 function partOf(element: Resolved | undefined, part: number, types: StrictType[], depth: number): Resolved | undefined {
+	const parts = partsOf(element);
+	if (parts[part]) {
+		return typeNamed(parts[part], types);
+	}
 	const members = element?.element ? [] : element?.type.members.filter((member) => member.text.startsWith('has ')) ?? [];
 	return members[part] ? memberResolved(members[part], element!.type, types, depth + 1) : iterated(element, types);
 }
 
-// Infer loop values from list elements or iterator declarations. Dictionary pairs and enum values remain unknown.
+/** The types of the pairs in a dictionary or `List(key Text, mappedValue Number)`. */
+function partsOf(resolved: Resolved | undefined): string[] {
+	return resolved?.element?.includes(',') ? splitArguments(resolved.element).map((part) => part.replace(/^[a-z]\w* /, '')) : [];
+}
+
+// Infer loop values from list elements or iterator declarations. Enum values remain unknown.
 function iterated(resolved: Resolved | undefined, types: StrictType[]): Resolved | undefined {
+	if (partsOf(resolved).length > 1) {
+		return typeNamed(`List(${resolved!.element})`, types);
+	}
 	const list = resolved?.element ? resolved : resolved?.type.members.map((member) => typeNamed(member.type, types))
 		.find((member) => member?.element);
 	const iterator = /^Iterator\((\w+)\)$/.exec(resolved?.type.methods.find((method) => method.name === 'for')?.returns ?? '');
@@ -653,18 +721,48 @@ function iterated(resolved: Resolved | undefined, types: StrictType[]): Resolved
 
 /** A method returning its own type keeps the element of the receiver, `numbers.Reverse` stays a list of Number. */
 function returned(method: StrictMethod, receiver: Resolved, types: StrictType[]): Resolved | undefined {
-	const type = method.returns === 'Generic' ? receiver.element ? typeNamed(receiver.element, types) : undefined
+	const parts = method.returns === 'Generic' && receiver.type.name === 'List' ? partsOf(receiver) : [];
+	const type = parts.length > 1 ? typeNamed(parts[['Value', 'Last', 'Y'].includes(method.name) ? 1 : 0], types)
+		: method.returns === 'Generic' ? receiver.element ? typeNamed(receiver.element, types) : undefined
 		: typeNamed(method.returns, types);
 	return type?.type === receiver.type && !type.element ? { type: receiver.type, element: receiver.element } : type;
 }
 
 /** Members and named methods usable after a dot: the type's own, then those of each type it has (`has number`). */
 export function membersOf(resolved: Resolved, types: StrictType[]): Entry[] {
+	const cache = membersCache.get(types) ?? new Map<StrictType, Entry[]>();
+	membersCache.set(types, cache);
+	const found = cache.get(resolved.type) ?? collectMembers(resolved, types);
+	// While a member is being looked up the ones it lends are missing.
+	if (beingLent.size === 0) {
+		cache.set(resolved.type, found);
+	}
+	return found;
+}
+
+function collectMembers(resolved: Resolved, types: StrictType[]): Entry[] {
 	const delegated = resolved.type.members.filter((member) => member.text.startsWith('has ')).flatMap((member) => {
-		const type = typeNamed(member.type, types)?.type;
+		const type = lentBy(member, resolved.type, types);
 		return type && type !== resolved.type ? entries(type) : [];
 	});
 	return [...entries(resolved.type), ...delegated];
+}
+
+/** The type member lends its members and methods from, `Race` for `has race = Race.Start`. */
+function lentBy(member: StrictMember, own: StrictType, types: StrictType[]): StrictType | undefined {
+	const named = typeNamed(member.type, types)?.type;
+	if (named) {
+		return named;
+	}
+	const lent = lentCache.get(types) ?? new Map<StrictMember, StrictType | undefined>();
+	lentCache.set(types, lent);
+	// Finding the type may ask for the members of own again.
+	if (!lent.has(member) && !beingLent.has(member)) {
+		beingLent.add(member);
+		lent.set(member, memberResolved(member, own, types)?.type);
+		beingLent.delete(member);
+	}
+	return lent.get(member);
 }
 
 function entries(type: StrictType): Entry[] {
@@ -686,12 +784,13 @@ export function isNamed(name: string): boolean {
 
 /** The expression chain ending at the end of text, `numbers(0)` in `value + numbers(0)`. */
 export function chainBefore(text: string): string {
+	const code = withoutTexts(text);
 	let depth = 0;
 	let index = text.length;
 	while (index > 0) {
-		const character = text[index - 1];
+		const character = code[index - 1];
 		if (character === '"') {
-			const start = text.lastIndexOf('"', index - 2);
+			const start = index < 2 ? -1 : code.lastIndexOf('"', index - 2);
 			if (start < 0) {
 				break;
 			}
@@ -710,13 +809,9 @@ export function chainBefore(text: string): string {
 /** The innermost call around the end of text with the index of the argument written there. */
 export function callBefore(text: string): { callee: string; argument: number } | undefined {
 	const opened: Array<{ index: number; commas: number }> = [];
-	let inText = false;
-	for (let index = 0; index < text.length; index++) {
-		const character = text[index];
-		inText = character === '"' ? !inText : inText;
-		if (inText) {
-			continue;
-		}
+	const code = withoutTexts(text);
+	for (let index = 0; index < code.length; index++) {
+		const character = code[index];
 		if (character === '(') {
 			opened.push({ index, commas: 0 });
 		} else if (character === ')') {

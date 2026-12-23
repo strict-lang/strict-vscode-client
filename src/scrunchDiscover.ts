@@ -82,16 +82,24 @@ export function isNativeHeader(header: string): boolean {
 
 /** Index of the bracket closing the one text starts with, brackets in texts are skipped. */
 export function closingBracket(text: string): number {
+	const code = withoutTexts(text);
 	let depth = 0;
-	let inText = false;
-	for (let index = 0; index < text.length; index++) {
-		inText = text[index] === '"' ? !inText : inText;
-		depth += inText ? 0 : text[index] === '(' ? 1 : text[index] === ')' ? -1 : 0;
+	for (let index = 0; index < code.length; index++) {
+		depth += code[index] === '(' ? 1 : code[index] === ')' ? -1 : 0;
 		if (depth === 0) {
 			return index;
 		}
 	}
 	return text.length;
+}
+
+/** Stands for a character within quotes in withoutTexts. */
+export const textCharacter = '\0';
+
+/** text with textCharacter for everything within quotes, brackets, commas and words there are no code. */
+export function withoutTexts(text: string): string {
+	return text.includes('"') ? text.replace(/"(?:[^"\\]|\\.)*("?)/g, (literal, end) =>
+		`"${textCharacter.repeat(literal.length - 1 - end.length)}${end}`) : text;
 }
 
 function methodName(header: string): string {

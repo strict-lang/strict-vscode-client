@@ -10,11 +10,11 @@ import { registerInsight } from './insight';
 import { calledMethods, expectedType, fits, memberTooltip, typeText } from './insightModel';
 import { registerNavigation } from './navigation';
 import { definitionAt, memberAt, nativeImplementation, passedAt } from './navigationModel';
-import { compilerFile, displayPath, normalizeFsPath, strictDocumentSelector } from './paths';
+import { compilerFile, displayPath, strictDocumentSelector } from './paths';
 import { registerRefactorings } from './refactoringProviders';
 import {
 	callBefore, chainBefore, Entry, keywords, localsOf, membersOf, parseType, resolve, Scope, scopeAt,
-	statementBefore, StrictMethod, StrictParameter, StrictType, typeNamed, visibleFrom
+	statementBefore, StrictMethod, StrictParameter, StrictType, typeNamed, typesKnownTo
 } from './strictIndex';
 import { TypeFiles } from './typeFiles';
 
@@ -91,8 +91,7 @@ export class StrictLanguage implements vscode.Disposable {
 
 	private types(document: vscode.TextDocument): { own: StrictType; types: StrictType[] } {
 		const own = parseType(document.fileName, document.getText());
-		return { own, types: [own, ...visibleFrom(own.file, this.allTypes()).filter((type) =>
-			normalizeFsPath(type.file) !== normalizeFsPath(own.file))] };
+		return { own, types: typesKnownTo(own, this.allTypes()) };
 	}
 
 	private scope(document: vscode.TextDocument, line: number, withLine = false): Scope {

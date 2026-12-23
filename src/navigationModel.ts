@@ -2,9 +2,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { normalizeFsPath } from './paths';
 import {
-	callBefore, calledEntry, chainBefore, Entry, isTrait, keywords, localsOf, membersOf, parseType, resolve, Scope,
+	callBefore, called, calledEntry, chainBefore, Entry, isTrait, isTypeCalled, keywords, localsOf, membersOf, parseType, resolve, Scope,
 	scopeAt, statementBefore, StrictMethod, StrictType, typeNamed,
-	visibleFrom
+	typesKnownTo, visibleFrom
 } from './strictIndex';
 
 export type Source = { file: string; text: string };
@@ -258,7 +258,12 @@ function entryAt(lines: string[], word: Word, scope: Scope, line: number): Entry
 	if (!word.dotted) {
 		const found = scope.locals.has(word.word) || isParameter(methodAt(scope.own, line), word.word) ? []
 			: named(membersOf({ type: scope.own }, scope.types));
-		return found.find((entry) => entry.owner === scope.own) ?? (typeNamed(word.word, scope.types) ? undefined : found[0]);
+		const own = found.find((entry) => entry.owner === scope.own);
+		const isDeclared = methodAt(scope.own, line)?.line === line && word.character === 0;
+		if (own && !isDeclared && isTypeCalled(own, called(lines[line].slice(word.character)).calls, scope.types)) {
+			return undefined;
+		}
+		return own ?? (typeNamed(word.word, scope.types) ? undefined : found[0]);
 	}
 	const receiver = resolve(chainBefore(statementBefore(lines, line, word.character - 1)), scope);
 	// Unresolved members fall back to the only type that defines them.
@@ -383,7 +388,7 @@ function parsed(source: Source): { own: StrictType; lines: string[] } {
 }
 
 function known(own: StrictType, types: StrictType[]): StrictType[] {
-	const found = [own, ...visibleFrom(own.file, types).filter((type) => type.name !== own.name || !sameFile(type, own))];
+	const found = typesKnownTo(own, types);
 	knownFrom.set(found, types);
 	return found;
 }

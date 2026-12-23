@@ -262,6 +262,36 @@ suite('navigation', () => {
 		assert.deepStrictEqual([where(15, 'first'), where(15, 'second'), where(17, 'Marker')], ['Marker:14', 'Marker:14', 'Marker:0']);
 	});
 
+	test('definition finds names after a backslash in a text, of pairs, of lists of lists and of a type a method is called like', () => {
+		const files = [['C:/Base/Text.strict', 'has characters', 'Clean Text', '\tvalue', 'Size Number', '\t1'],
+			['C:/Base/Number.strict', 'has iterator', 'Half Number', '\tvalue / 2'],
+			['C:/Base/List.strict', 'has elements Generics', 'Last Generic', '\telements(-1)', 'Key Generic', '\telements(0)',
+				'Value Generic', '\telements(1)', 'Count Number', '\t1'],
+			['C:/Base/Dictionary.strict', 'has keysAndValues List(key Generic, mappedValue Generic)'],
+			['C:/Code/Race.strict', 'has laps Number', 'constant Start = Race(1)', 'constant Prize = 5'],
+			['C:/Code/Prize.strict', 'has amount Number', 'constant Best = Prize(5)', 'Total Number', '\tamount'],
+			['C:/Code/Use.strict', 'has race = Race.Start', 'constant prizes = List(Prize) + Prize(1) + Prize(2)',
+				'constant totals = Prize(2).Total', 'Prize Number', '\tPrize(3).Total', 'Race(size Number) Number', '\tRace.Start.laps',
+				'Read(path Text, rows List(List(Text)), shared Dictionary(Text, Prize))', '\tslashed = path.Clean("\\\\", "(")',
+				'\tslashed.Size', '\tisLong =path.Size > 1', '\tisLong', '\tprizes.Last.amount', '\ttotals.Half', '\tfor rows',
+				'\t\tvalue.Count', '\tfor shared', '\t\tvalue.Key.Size + value.Value.Total', '\tfor key, prize in shared',
+				'\t\tprize.amount + key.Size', '\tbest = path + Code/Prize.Best.amount', '\tbest.Half', '\tfor Code/Use.prizes', '\t\tvalue.Total',
+				'\tfor row, cell in rows, row.Count', '\t\tcell'],
+			['C:/Code/Other.strict', 'has use', 'Laps Number', '\tuse.laps']].map(([file, ...lines]) => ({ file, text: lines.join('\n') }));
+		const known = files.map((file) => parseType(file.file, file.text));
+		const find = (file: number, line: number, word: string, last = false) => {
+			const text = files[file].text.split('\n')[line];
+			const found = definitionAt(files[file], known, line, last ? text.lastIndexOf(word) : text.indexOf(word));
+			return `${typeNameFromPath(found?.file ?? 'none')}:${found?.line}`;
+		};
+		assert.deepStrictEqual([find(6, 9, 'slashed'), find(6, 9, 'Size'), find(6, 11, 'isLong'), find(6, 12, 'amount'),
+			find(6, 13, 'Half')], ['Use:8', 'Text:3', 'Use:10', 'Prize:0', 'Number:1']);
+		assert.deepStrictEqual([find(6, 15, 'Count'), find(6, 17, 'Key'), find(6, 17, 'Size'), find(6, 17, 'Total'),
+			find(6, 19, 'amount'), find(6, 19, 'Size')], ['List:7', 'List:3', 'Text:3', 'Prize:2', 'Prize:0', 'Text:3']);
+		assert.deepStrictEqual([find(6, 4, 'Prize'), find(6, 4, 'Total'), find(6, 6, 'Race'), find(6, 6, 'laps'), find(6, 3, 'Prize'),
+			find(7, 2, 'laps'), find(6, 23, 'Total'), find(6, 24, 'Count')], ['Prize:0', 'Prize:2', 'Race:0', 'Race:0', 'Use:3', 'Race:0', 'Prize:2', 'List:7']);
+	});
+
 	test('a name passed to a call is the member or parameter of the called one, its value the one here', () => {
 		assert.deepStrictEqual([where(7, 'size'), where(7, 'size', true), where(10, 'size')], ['Marker:1', 'Marker:6', 'Marker:1']);
 		const moved = definitionAt(place[3], placeTypes, 4, place[3].text.split('\n')[4].indexOf('down'));
