@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { diagnosticCode } from './diagnostics';
 import { formatted, printed } from './formatting';
 import { textOf } from './navigation';
 import { runStrict } from './nativeCompiler';
@@ -24,8 +25,8 @@ export function registerRefactorings(root: () => string | undefined, project: (f
 						? extractToLet(lines, range.start.line, range.start.character, range.end.character, scope) : undefined,
 					inlineLet(lines, range.start.line, scope),
 					...context.diagnostics.flatMap((diagnostic) => creations(diagnostic.message, document.fileName, lines,
-						diagnostic.range.start.line, scopeAt(document, diagnostic.range.start.line), (file) => textOf(file) ?? '').map((creation) =>
-						({ ...creation, diagnostic })))
+						diagnostic.range.start.line, scopeAt(document, diagnostic.range.start.line), (file) => textOf(file) ?? '',
+						diagnosticCode(diagnostic)).map((creation) => ({ ...creation, diagnostic })))
 				].flatMap((refactoring) => refactoring ? [codeAction(document, refactoring)] : []);
 			}
 		}, { providedCodeActionKinds: [vscode.CodeActionKind.RefactorExtract, vscode.CodeActionKind.RefactorInline,

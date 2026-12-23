@@ -77,7 +77,7 @@ suite('fixes', () => {
 	test('typeFixes change a name Strict did not find to the 3 closest types, names in scope or members of its receiver', () => {
 		const lines = ['has numbr', 'Scaled(factor Number) Number', '\tShop(2).Scaled(3) is 6', '\tnumbr.Clampp(0, factr) + numbr'];
 		const shop = parseType('C:/Code/Shop.strict', lines.join('\n'));
-		const changes = (message: string, line: number) => typeFixes(message, undefined, lines, line, () =>
+		const changes = (message: string, line: number, rule?: string) => typeFixes(message, rule, lines, line, () =>
 			({ own: shop, types: [shop, number, text, list, vector] })).map((fix) => [fix.title, ...fix.edits.map((edit) =>
 			edit.range.join(' '))]);
 		assert.deepStrictEqual(changes('Strict crashed with exit code 1\nTypeNotFound: Numbr used in C:/Code/Shop.strict:1 is not in ' +
@@ -90,6 +90,9 @@ suite('fixes', () => {
 		assert.deepStrictEqual(changes('./Shop.strict:line 4: NameNotFound: factr', 3), [['Change to factor', '3 17 3 22']]);
 		assert.deepStrictEqual(changes('Shop.strict:line 4: MethodNotFound: Number.Clampp', 3), [['Change to Clamp', '3 7 3 13']]);
 		assert.deepStrictEqual(changes('./Other.strict:line 4: NameNotFound: factr', 3), []);
+		const checked = (rule: string, name: string, line: number) => changes(formatDiagnosticMessage(rule, name), line, rule);
+		assert.deepStrictEqual(checked('NameNotFound', 'factr', 3), [['Change to factor', '3 17 3 22']]);
+		assert.deepStrictEqual(checked('MethodNotFound', 'Number.Clampp', 3), [['Change to Clamp', '3 7 3 13']]);
 		const printer = parseType('C:/Code/Printer.strict', ['has count', 'has cot', 'has out', 'has court', 'has total'].join('\n'));
 		assert.deepStrictEqual(typeFixes('NameNotFound: cout used in Printer.strict:1', undefined, ['\tcout'], 0, () =>
 			({ own: printer, types: [printer] })).map((fix) => fix.title), ['Change to count', 'Change to cot', 'Change to out']);

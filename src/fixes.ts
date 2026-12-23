@@ -20,8 +20,12 @@ const isTrueRule = 'IsTrueIsNotNeeded';
 const notFoundPattern =
 	/^(?:(.+?\.strict):line (\d+): )?(TypeNotFound|NameNotFound|MethodNotFound): (\S+)(?: used in (.+?\.strict):(\d+))?/gm;
 
-/** The names Strict did not find on the zero based line of the type typeName, with their rule. */
-export function namesNotFound(message: string, typeName: string, line: number): Array<{ rule: string; name: string }> {
+/** The names Strict did not find on the zero based line of the type typeName, with their rule. `strict check`, often faster
+ * than the test, shows them on their line as rule: `Name not found: numbr`. */
+export function namesNotFound(message: string, typeName: string, line: number, rule?: string): Array<{ rule: string; name: string }> {
+	if (rule && /^(?:Type|Name|Method)NotFound$/.test(rule) && message.search(notFoundPattern) < 0) {
+		return [{ rule, name: issueTarget(message).split(' ')[0] }];
+	}
 	return [...message.matchAll(notFoundPattern)].filter(([, file, at, , , oldFile, oldAt]) =>
 		Number(at ?? oldAt) - 1 === line && typeNameFromPath(file ?? oldFile) === typeName)
 		.map(([, , , rule, name]) => ({ rule, name }));
@@ -157,11 +161,11 @@ export function renamedPositions(lines: string[], line: number, name: string): A
 export function typeFixes(message: string, rule: string | undefined, lines: string[], line: number,
 	index: () => { own: StrictType; types: StrictType[] }): Fix[] {
 	const copied = rule === 'MethodAlreadyExists' ? /^(\w+)\.(\w+)$/.exec(issueTarget(message)) : undefined;
-	if (!copied && message.search(notFoundPattern) < 0) {
+	if (!copied && !rule?.endsWith('NotFound') && message.search(notFoundPattern) < 0) {
 		return [];
 	}
 	const { own, types } = index();
-	const [unknown] = namesNotFound(message, own.name, line);
+	const [unknown] = namesNotFound(message, own.name, line, rule);
 	const fix = copied && copyFix(lines, line, copied[1], copied[2], own, types);
 	return fix ? [fix] : unknown ? changes(unknown.rule, unknown.name, lines, line, own, types) : [];
 }

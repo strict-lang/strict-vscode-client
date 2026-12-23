@@ -1,5 +1,6 @@
 import * as assert from 'assert';
 import * as path from 'path';
+import { formatDiagnosticMessage } from '../../diagnosticMessages';
 import { creations, extractToLet, FileEdit, inlineLet } from '../../refactorings';
 import { parseType, scopeAt, StrictType } from '../../strictIndex';
 import { list, number, text, vector } from './strictIndex.test';
@@ -87,6 +88,8 @@ suite('refactorings', () => {
 			['Create method Halved in Number', [number.file, 0, 12, '\nHalved Number\n\t3.Halved is 1.5']]]);
 		assert.deepStrictEqual(created(5, './Gizmo.strict:line 6: MethodNotFound: Number.Halved'), [
 			['Create method Halved in Number', [number.file, 0, 12, '\nHalved Number\n\t3.Halved is 1.5']]]);
+		assert.deepStrictEqual(creations(formatDiagnosticMessage('MethodNotFound', 'Number.Halved'), gizmo.file, gizmoLines, 5,
+			scope(gizmo, gizmoLines, 5), read, 'MethodNotFound').map((creation) => creation.title), ['Create method Halved in Number']);
 		assert.deepStrictEqual(created(3, 'MethodNotFound: Gizmo.Framed used in C:/Code/Other.strict:4'), []);
 		assert.deepStrictEqual(created(2, 'MethodNotFound: Gizmo.Framed used in C:/Code/Gizmo.strict:4'), []);
 	});
