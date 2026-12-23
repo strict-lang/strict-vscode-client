@@ -86,6 +86,12 @@ suite('tasks', () => {
 		assert.ok(!detectedTasks(tempRoot, path.join(os.tmpdir(), 'Other.strict')).some((task) => task.command === 'build'));
 	});
 
+	test('executables strict swaps beside a source are hidden like the executable itself', () => {
+		const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8'));
+		const hidden = manifest.contributes.configurationDefaults['files.exclude'];
+		assert.deepStrictEqual([hidden['**/*.new.exe'], hidden['**/*.old.exe']], [true, true]);
+	});
+
 	test('the $strict problem matcher reads check issues, failed tests, errors and stack frames, not passed tests', () => {
 		const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8'));
 		const matcher = manifest.contributes.problemMatchers?.find((candidate: { name: string }) => candidate.name === 'strict');

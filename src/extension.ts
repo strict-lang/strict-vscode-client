@@ -25,15 +25,19 @@ const notFound = `${strictNotFound} (restart VS Code after changing PATH), or se
 let output: vscode.OutputChannel;
 let extensionPath: string;
 const builds = new Map<vscode.TaskExecution, () => void>();
+/** Pauses SCrunch until the returned function is called. */
+let holdTests: () => () => void;
 
-/** Returns the failed tests shown in the editor and Testing view, for the tests running in VS Code. */
-export function activate(context: vscode.ExtensionContext): { failedTests: () => Problem[] } {
+/** Returns the failed tests shown in the editor and Testing view and whether tests wait for a build, for the tests running in
+ * VS Code. */
+export function activate(context: vscode.ExtensionContext): { failedTests: () => Problem[]; isHeld: () => boolean } {
 	output = vscode.window.createOutputChannel('Strict');
 	extensionPath = context.extensionPath;
 	const decorations = new DecorationController(context.extensionPath);
 	registerDecorationLifecycle(context, decorations);
 	const tester = new NativeTester(() => scrunch, context.workspaceState);
 	const scrunch = registerScrunch(decorations, tester, context.workspaceState);
+	holdTests = () => tester.hold();
 	if (!strictRoot()) {
 		output.appendLine(notFound);
 		void vscode.window.showWarningMessage(notFound);
@@ -68,7 +72,7 @@ export function activate(context: vscode.ExtensionContext): { failedTests: () =>
 		vscode.window.onDidChangeActiveTextEditor(() => tester.resume()),
 		vscode.window.onDidChangeWindowState((state) => state.focused && tester.resume()),
 		vscode.tasks.onDidStartTask((event) => {
-			if (event.execution.task.definition.command === 'build') { builds.set(event.execution, tester.hold()); }
+			if (event.execution.task.definition.command === 'build') { builds.set(event.execution, holdTests()); }
 		}),
 		vscode.tasks.onDidEndTask((event) => {
 			builds.get(event.execution)?.();
@@ -95,7 +99,7 @@ export function activate(context: vscode.ExtensionContext): { failedTests: () =>
 		registerRunLenses(),
 		registerLanguageStatus(strictRoot, () => strictRoots(...rootSearch()), (line) => output.appendLine(line))
 	);
-	return { failedTests: () => scrunch.failedTests() };
+	return { failedTests: () => scrunch.failedTests(), isHeld: () => tester.isHeld() };
 }
 
 function strictRoot(): string | undefined {
@@ -187,7 +191,8 @@ function androidEnvironment(): Record<string, string> {
 }
 
 // Folderless windows need a pseudoterminal. Only Ctrl+C input is supported; file links are unresolved.
-/** Terminal showing what file prints when run with args in cwd, it closes with the exit code, closing it stops file. */
+/** Terminal showing what file prints when run with args in cwd, it closes with the exit code, closing it stops file. A program
+ * to run next makes file its build, tests wait until that ended. */
 function processTerminal(file: string, args: string[], cwd: string,
 	next?: { file: string; args: string[]; cwd: string }, env?: Record<string, string>): vscode.Pseudoterminal {
 	const write = new vscode.EventEmitter<string>();
@@ -196,13 +201,20 @@ function processTerminal(file: string, args: string[], cwd: string,
 	let stopped = false;
 	const stop = () => { stopped = true; if (child) { stopProcess(child); } };
 	const launch = (program: string, arguments_: string[], directory: string, follow?: typeof next) => {
+		const release = follow && holdTests();
 		child = startProcess(program, arguments_, directory, follow ? undefined : env);
 		const show = (text: string) => write.fire(text.replace(/\r?\n/g, '\r\n'));
 		child.stdout?.setEncoding('utf8').on('data', show);
 		child.stderr?.setEncoding('utf8').on('data', show);
-		child.on('error', (error) => show(`${error.message}\n`));
-		child.on('close', (code) => !stopped && code === 0 && follow
-			? launch(follow.file, follow.args, follow.cwd) : close.fire(code ?? 1));
+		child.on('error', (error) => { show(`${error.message}\n`); release?.(); });
+		child.on('close', (code) => {
+			release?.();
+			if (!stopped && code === 0 && follow) {
+				launch(follow.file, follow.args, follow.cwd);
+			} else {
+				close.fire(code ?? 1);
+			}
+		});
 	};
 	return {
 		onDidWrite: write.event, onDidClose: close.event, close: stop, handleInput: (data) => data.includes('\x03') && stop(),
@@ -405,6 +417,10 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			this.enqueue(interrupted);
 			this.showValues();
 		};
+	}
+
+	public isHeld(): boolean {
+		return this.holds > 0;
 	}
 
 	private enqueue(entries: string[], first = false): void {

@@ -9,12 +9,13 @@ suite('editing with the installed strict', function () {
 	this.timeout(60000);
 	let folder: string;
 	let failedTests: () => Array<{ file: string; line: number; message: string }>;
+	let isHeld: () => boolean;
 	suiteSetup(async () => {
 		folder = path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, 'Editing');
 		fs.mkdirSync(folder, { recursive: true });
 		fs.writeFileSync(path.join(folder, 'Adder.strict'), adder);
 		fs.writeFileSync(path.join(folder, 'Greeting.strict'), 'Run\n\tlogger.Log("Hi")\n');
-		({ failedTests } = await vscode.extensions.getExtension('strict-lang.strict-language')!.activate());
+		({ failedTests, isHeld } = await vscode.extensions.getExtension('strict-lang.strict-language')!.activate());
 	});
 
 	const open = async (name: string) => {
@@ -59,6 +60,20 @@ suite('editing with the installed strict', function () {
 		const document = await open('Greeting.strict');
 		await vscode.commands.executeCommand('strict-vscode-client.scrunch.timeAll');
 		assert.deepStrictEqual(problems(document), []);
+	});
+
+	test('F5 on a game builds it while tests wait, then starts its exe in its folder', async function () {
+		if (process.platform !== 'win32') {
+			this.skip();
+		}
+		const game = path.join(folder, 'Playing');
+		fs.mkdirSync(path.join(game, 'Content'), { recursive: true });
+		fs.writeFileSync(path.join(game, 'Playing.strict'), 'Run\n\tFile("played.txt").Append("played")\n');
+		await vscode.commands.executeCommand('strict-vscode-client.runFile', vscode.Uri.file(game));
+		await until('The build', isHeld, () => fs.readdirSync(game));
+		await until('The start', () => fs.existsSync(path.join(game, 'played.txt')), () => fs.readdirSync(game));
+		assert.ok(fs.existsSync(path.join(game, 'Playing.exe')));
+		assert.ok(!isHeld(), 'tests run again while the game runs');
 	});
 
 	test('hover shows the type, go to definition opens it', async () => {

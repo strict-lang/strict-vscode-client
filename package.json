@@ -351,6 +351,8 @@
           "when": "$(basename).strict"
         },
         "**/*.test.exe": true,
+        "**/*.new.exe": true,
+        "**/*.old.exe": true,
         "**/*.exe": {
           "when": "$(basename).strict"
         },
