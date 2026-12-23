@@ -26,7 +26,8 @@ let output: vscode.OutputChannel;
 let extensionPath: string;
 const builds = new Map<vscode.TaskExecution, () => void>();
 
-export function activate(context: vscode.ExtensionContext): void {
+/** Returns the failed tests shown in the editor and Testing view, for the tests running in VS Code. */
+export function activate(context: vscode.ExtensionContext): { failedTests: () => Problem[] } {
 	output = vscode.window.createOutputChannel('Strict');
 	extensionPath = context.extensionPath;
 	const decorations = new DecorationController(context.extensionPath);
@@ -94,6 +95,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		registerRunLenses(),
 		registerLanguageStatus(strictRoot, () => strictRoots(...rootSearch()), (line) => output.appendLine(line))
 	);
+	return { failedTests: () => scrunch.failedTests() };
 }
 
 function strictRoot(): string | undefined {

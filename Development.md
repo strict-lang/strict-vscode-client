@@ -5,9 +5,10 @@ Install [Bun](https://bun.sh/).
 
 ```powershell
 bun install
-bun run test       # TypeScript, unit tests and ESLint
-bun run watch      # Compile on change
-bun run package    # Platform-specific VSIX with compiler and base types
+bun run test         # TypeScript, unit tests and ESLint
+bun run test:vscode  # All tests inside VS Code itself, without a window
+bun run watch        # Compile on change
+bun run package      # Platform-specific VSIX with compiler and base types
 ```
 
 **F5** opens sibling Strict repository in Extension Development Host. `STRICT_ROOT` overrides compiler for packaging.
@@ -19,6 +20,20 @@ code --install-extension (Get-ChildItem strict-language-*.vsix | Sort-Object Las
 ```
 
 Orca highlights `.strict` files after `orca plugin install orca-plugin` in this repository.
+
+## Tests
+
+`bun run test:vscode` downloads newest VS Code server into `obj/vscode-server` once and shows it in headless Chrome or Edge
+(`CHROME_PATH` selects another one). It opens a temporary folder and runs below normal priority.
+
+| Tested | Where |
+| --- | --- |
+| Grammar of extension and Orca with VS Code's own engine | `grammar.test.ts` |
+| Texts of `strict` read by SCrunch, Problems, coverage and tasks | `nativeCompiler.test.ts`, `tasks.test.ts` |
+| Completion, hover, navigation, hints, quick fixes, refactorings and suggestions | Unit test per source file |
+| Typing with real `strict`: error, quick fix, failing test, hover, definition, completion and running a file | `test/suite` in VS Code |
+
+Not tested: colors on screen, starting a game with its window, Web and Android builds, the walkthrough, macOS and Linux.
 
 ## Compiler
 

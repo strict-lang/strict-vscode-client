@@ -1,9 +1,11 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
+import * as path from 'path';
 import { loadWASM, OnigScanner, OnigString } from 'vscode-oniguruma';
 import { IGrammar, INITIAL, parseRawGrammar, Registry } from 'vscode-textmate';
 
-const file = 'syntaxes/strict.tmLanguage';
+const folder = path.resolve(__dirname, '../../..');
+const file = path.join(folder, 'syntaxes', 'strict.tmLanguage');
 
 /** The engine of VS Code colours the text of each line, the way it looks until the types of the workspace are read. */
 suite('grammar', () => {
@@ -79,8 +81,8 @@ suite('grammar', () => {
 	});
 
 	test('Orca gets the same grammar', () => {
-		const orca = 'orca-plugin/syntaxes/grammar.tmLanguage.json';
-		const rules = (path: string) => JSON.parse(JSON.stringify(parseRawGrammar(fs.readFileSync(path, 'utf8'), path)));
+		const orca = path.join(folder, 'orca-plugin', 'syntaxes', 'grammar.tmLanguage.json');
+		const rules = (name: string) => JSON.parse(JSON.stringify(parseRawGrammar(fs.readFileSync(name, 'utf8'), name)));
 		assert.deepStrictEqual(rules(orca), rules(file));
 	});
 });

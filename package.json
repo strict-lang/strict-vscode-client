@@ -533,6 +533,7 @@
     "lint": "eslint src",
     "test:unit": "bun run compile && bun out/test/unit/runUnitTests.js",
     "test": "bun run test:unit && bun run lint",
+    "test:vscode": "tsc -p ./ && bun out/test/runHeadless.js",
     "package": "tsc -p ./ && bun strict.mjs package"
   },
   "devDependencies": {
