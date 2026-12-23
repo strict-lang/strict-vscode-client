@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
+import { polishDiagnostic } from '../../diagnostics';
 import { excludedFolders, normalizeFsPath } from '../../paths';
 
 suite('Extension Test Suite', () => {
@@ -36,6 +37,14 @@ suite('Extension Test Suite', () => {
 		const described = (await complete(items.length)).find((item) => (typeof item.label === 'string' ? item.label : item.label.label) === 'Number');
 		assert.match((described?.documentation as vscode.MarkdownString).value, /Number\.strict/);
 	});
+	test('a finding on a line that unsaved text no longer has is shown on the last one', async () => {
+		const document = await vscode.workspace.openTextDocument({ language: 'strict', content: 'has number\nTwice Number' });
+		const finding = new vscode.Diagnostic(new vscode.Range(7, 0, 7, 5), 'times');
+		finding.code = 'UnusedMethodParameter';
+		const shown = polishDiagnostic(finding, document.uri).range;
+		assert.deepStrictEqual([shown.start.line, shown.start.character, shown.end.line, shown.end.character], [1, 0, 1, 12]);
+	});
+
 	test('a search leaves out the folders git ignores, whatever their capitals are', async () => {
 		const root = path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, 'Searched');
 		for (const name of ['Data/Deep/Copy.strict', 'Kept/Data/Used.strict', 'Kept/obj/Built.strict']) {

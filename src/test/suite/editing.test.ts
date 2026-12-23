@@ -276,6 +276,7 @@ suite('editing with the installed strict', function () {
 		const spawn = childProcess.spawn;
 		let started = 0;
 		let finished = 0;
+		let replaced = 0;
 		Object.assign(childProcess, { spawn: (program: string, args: string[], options: childProcess.SpawnOptions) => {
 			if (!/strict(\.exe)?$/.test(program) || args[0] !== 'check' || !args[1].endsWith('Often')) {
 				return spawn(program, args, options);
@@ -283,7 +284,7 @@ suite('editing with the installed strict', function () {
 			started++;
 			const child = spawn(process.execPath, ['-e', 'setTimeout(() => console.log("Validation issues: 0"), 2500)'], { ...options,
 				env: { ...options.env, ELECTRON_RUN_AS_NODE: '1' } });
-			child.once('exit', (code) => finished += code === 0 ? 1 : 0);
+			child.once('exit', (code) => code === 0 ? finished++ : replaced++);
 			return child;
 		} });
 		try {
@@ -294,7 +295,7 @@ suite('editing with the installed strict', function () {
 			const saving = setInterval(() => fs.writeFileSync(file, `${source}Counted Number\n\tOften(${++saves}).Counted is ${saves}\n\tnumber\n`), 700);
 			try {
 				await until('A finished check while saving', () => finished > 0, () => [started, finished]);
-				assert.ok(started > 2, `the first ones are replaced, ${started} started`);
+				assert.ok(replaced > 0, `the first ones are replaced, ${started} started`);
 				await until('The check of the latest saves', () => finished > 1, () => [started, finished]);
 			} finally {
 				clearInterval(saving);

@@ -45,7 +45,7 @@ export function expandDiagnosticRange(range: Range, document: TextDocument | und
 		// Last empty line: keep a one-character virtual range for the squiggle
 		return new Range(line, 0, line, 1);
 	}
-	if (range.isEmpty || range.start.character >= text.length) {
+	if (range.isEmpty || range.start.character >= text.length || line !== range.start.line) {
 		const start = text.search(/\S/);
 		const from = start === -1 ? 0 : start;
 		return new Range(line, from, line, text.length);
