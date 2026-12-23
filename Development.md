@@ -13,6 +13,8 @@ bun run package      # Platform-specific VSIX with compiler and base types
 
 **F5** opens sibling Strict repository in Extension Development Host. `STRICT_ROOT` overrides compiler for packaging.
 
+Version in `package.json` is 1.0, the date of the build and a counter of two digits, `1.0.2026122301` is the first one of 2026-12-23.
+
 After packaging, install the VSIX and run **Developer: Reload Window**.
 
 ```powershell
