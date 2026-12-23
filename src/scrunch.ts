@@ -111,6 +111,8 @@ export class ScrunchController implements Disposable {
 	private readonly slowTag = new TestTag('slow');
 	private readonly disposables: Disposable[] = [];
 	private readonly timings: TimingHistory;
+	/** The names in timings per file, searching those of all files after each test took 2 ms. */
+	private readonly timedTests = new Map<string, Set<string>>();
 	private readonly status: StatusBarItem;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 	private busyFiles = 0;
@@ -123,6 +125,7 @@ export class ScrunchController implements Disposable {
 	constructor(private readonly decorations: DecorationController, private readonly tester: ScrunchTester,
 		private readonly memento: Memento) {
 		this.timings = memento.get<TimingHistory>(timingsKey, {});
+		Object.keys(this.timings).forEach((name) => this.addTimed(name));
 		this.status = window.createStatusBarItem('strict.scrunch', StatusBarAlignment.Left);
 		this.status.name = 'SCrunch';
 		this.status.command = 'workbench.view.testing.focus';
@@ -168,6 +171,11 @@ export class ScrunchController implements Disposable {
 			}
 		}));
 		void this.discoverWorkspace();
+	}
+
+	private addTimed(name: string): void {
+		const key = name.slice(0, name.indexOf('|'));
+		this.timedTests.set(key, (this.timedTests.get(key) ?? new Set()).add(name));
 	}
 
 	public dispose(): void {
@@ -244,8 +252,14 @@ export class ScrunchController implements Disposable {
 			[count.line, count])));
 		this.results.set(key, manualResults(this.results.get(key) ?? new Map(), this.methodsFor(uri)));
 		const current = new Set(results.map((result) => `${key}|${result.expression}`));
-		Object.keys(this.timings).filter((name) => name.startsWith(`${key}|`) && !current.has(name) &&
-			!results.some((result) => result.cached)).forEach((name) => delete this.timings[name]);
+		if (!results.some((result) => result.cached)) {
+			this.timedTests.get(key)?.forEach((name) => {
+				if (!current.has(name)) {
+					delete this.timings[name];
+					this.timedTests.get(key)!.delete(name);
+				}
+			});
+		}
 		results.forEach((result) => this.applyResult(counts ? { ...result, native: true } : result));
 		this.refreshCoverage(uri);
 	}
@@ -290,7 +304,9 @@ export class ScrunchController implements Disposable {
 			: method.tests.length === 0
 				? method.lineNumber
 				: enriched.lineNumber;
-		const timed = remember(this.timings, `${key}|${enriched.expression ?? line}`, enriched, slowTestMilliseconds());
+		const name = `${key}|${enriched.expression ?? line}`;
+		const timed = remember(this.timings, name, enriched, slowTestMilliseconds());
+		this.addTimed(name);
 		this.saveTimer ??= setTimeout(() => {
 			this.saveTimer = undefined;
 			void this.memento.update(timingsKey, this.timings);
