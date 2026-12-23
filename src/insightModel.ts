@@ -2,7 +2,7 @@ import { sameType } from './implementations';
 import { argumentAt } from './navigationModel';
 import { normalizeFsPath } from './paths';
 import {
-	callBefore, chainBefore, Entry, introducedLocal, isTrait, memberResolved, membersOf, packageBefore, resolve, Resolved, Scope, scopeAt,
+	callBefore, chainBefore, Entry, introducedLocal, isTrait, memberResolved, membersOf, packageBefore, resolve, Resolved, Scope, scopeAt, statementBefore,
 	StrictMember, StrictMethod, StrictType, typeNamed
 } from './strictIndex';
 
@@ -83,7 +83,8 @@ export function semanticTokens(lines: string[], own: StrictType, types: StrictTy
 			const passed = match[1] && argumentAt(lines, line, { character: match.index!, word: match[1], dotted: before.endsWith('.'),
 				isOuter: false }, scope);
 			const token = passed ? passed.member ? entryToken(passed) : ['parameter']
-				: match[1] && tokenOf(match[1], before, scope, ownEntries, root);
+				: !match[1] ? undefined : tokenOf(match[1], before, scope, ownEntries, root) ??
+					(before.endsWith('.') ? tokenOf(match[1], statementBefore(lines, line, match.index!), scope, ownEntries, root) : undefined);
 			return token ? [{ line, character: match.index!, length: match[1].length, type: token[0],
 				modifiers: [...token.slice(1), ...test] }] : [];
 		});

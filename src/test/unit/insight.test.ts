@@ -79,6 +79,13 @@ suite('insight', () => {
 			'4:fast variable.readonly', '4:speed parameter', '6:count property.mutable']);
 	});
 
+	test('names after a call written in several lines have their colour', () => {
+		const lines = ['has numbers', 'Moved Number', '\tVector2(1,', '\t\t2).Normalize.X'];
+		const moved = parseType('C:/Code/Moving.strict', lines.join('\n'));
+		assert.deepStrictEqual(semanticTokens(lines, moved, [moved, ...all]).filter((token) => token.line === 3).map((token) =>
+			`${lines[3].substr(token.character, token.length)} ${token.type}`), ['Normalize method', 'X method']);
+	});
+
 	test('calledMethods prefer an own method named like a type, a last line before the final newline expects the return type', () => {
 		const lines = ['has numbers', 'Error(line Numbers) Number', '\tFit((1)).Error((1)) is 1', '\tline.Sum', ''];
 		const fit = parseType('C:/Code/Fit.strict', lines.join('\n'));
