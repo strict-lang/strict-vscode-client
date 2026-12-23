@@ -8,7 +8,7 @@ import {
 import { normalizeFsPath, strictDocumentSelector } from './paths';
 import { strictBinaryPath } from './scrunchCache';
 import { typeNameFromPath } from './scrunchDiscover';
-import { inSlices } from './slices';
+import { inSlices, manyAtOnce } from './slices';
 import { keywords, StrictMethod } from './strictIndex';
 
 /** Find All References, Rename, Go to Type Definition, Go to Implementation and Call Hierarchy over the index of language. */
@@ -151,14 +151,11 @@ async function sources(language: StrictLanguage, token: vscode.CancellationToken
 	const files = [...language.allTypes().map((type) => type.file), ...vscode.workspace.textDocuments.filter((document) =>
 		document.languageId === 'strict' && document.uri.scheme === 'file').map((document) => document.fileName)];
 	const open = openDocuments();
-	const found: Source[] = [];
-	await inSlices(new Map(files.map((file) => [normalizeFsPath(file), file])).values(), (file) => {
-		const source = token.isCancellationRequested ? undefined : read(file, open);
-		if (source) {
-			found.push(source);
-		}
-	});
-	return found;
+	return (await manyAtOnce([...new Map(files.map((file) => [normalizeFsPath(file), file]))], async ([key, file]) => {
+		const text = token.isCancellationRequested ? undefined
+			: open.get(key)?.getText() ?? await fs.promises.readFile(file, 'utf8').catch(() => undefined);
+		return text === undefined ? [] : [{ file, text }];
+	})).flat();
 }
 
 function range(hit: Hit): vscode.Range {

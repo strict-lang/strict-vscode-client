@@ -1,4 +1,15 @@
 const sliceMs = 15;
+const itemsAtOnce = 50;
+
+/** What action gives for each of items in their order, many at once: read one after another 1,600 files take seconds while the
+ * disk is busy. */
+export async function manyAtOnce<T, R>(items: T[], action: (item: T) => Promise<R>): Promise<R[]> {
+	const found: R[] = [];
+	for (let start = 0; start < items.length; start += itemsAtOnce) {
+		found.push(...await Promise.all(items.slice(start, start + itemsAtOnce).map(action)));
+	}
+	return found;
+}
 
 /** Runs action for each of items, key presses and everything else waiting get their turn after each 15 ms of it. */
 export async function inSlices<T>(items: Iterable<T>, action: (item: T) => void): Promise<void> {

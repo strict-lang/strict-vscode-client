@@ -39,6 +39,16 @@ suite('Strict servers', () => {
 		const own: string[] = [];
 		const ids: number[] = [];
 		const runs = (id: number) => { try { return process.kill(id, 0); } catch { return false; } };
+		// The cmd around a server holds its logs a moment longer.
+		const removed = async (file: string) => {
+			for (const end = Date.now() + 5000; fs.existsSync(file) && Date.now() < end;) {
+				try {
+					fs.rmSync(file);
+				} catch {
+					await new Promise((resolve) => setTimeout(resolve, 50));
+				}
+			}
+		};
 		const ended = async (id: number) => {
 			for (const end = Date.now() + 10000; runs(id) && Date.now() < end;) {
 				await new Promise((resolve) => setTimeout(resolve, 100));
@@ -65,8 +75,8 @@ suite('Strict servers', () => {
 				fs.rmSync(stamp.replace('strict.server', 'strict.free') + end, { force: true });
 			}));
 			await Promise.all(ids.map(ended));
-			own.forEach((stamp) => ['.log', '.errors.log'].forEach((end) =>
-				fs.rmSync(stamp.replace('strict.server', 'server') + end, { force: true, maxRetries: 5, retryDelay: 100 })));
+			await Promise.all(own.flatMap((stamp) => ['.log', '.errors.log'].map((end) =>
+				removed(stamp.replace('strict.server', 'server') + end))));
 			if (slot === undefined) { delete process.env.STRICT_SLOT; } else { process.env.STRICT_SLOT = slot; }
 			fs.rmSync(folder, { recursive: true, force: true });
 		}

@@ -2,11 +2,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { gitIgnored } from './nativeCompiler';
 import { isIgnoredBy, normalizeFsPath } from './paths';
-import { inSlices } from './slices';
+import { inSlices, manyAtOnce } from './slices';
 import { isSkipped, parseType, strictFiles, strictFilesAsync, StrictType } from './strictIndex';
 
 const rescanMs = 30000;
-const filesAtOnce = 50;
 
 /** The parsed types of all .strict files in folders without the ones git ignores (copied packages, artifacts), like Strict. load scans them without blocking the editor (seconds after a restart of the
  * computer), a file that changed, came or went is updated alone. Folders nobody watches (the Strict folder) are scanned in the
@@ -73,15 +72,12 @@ export class TypeFiles {
 	private async rescan(): Promise<void> {
 		const revision = this.revision;
 		const files = await this.withoutIgnored(this.unique((await Promise.all(this.folders().map(strictFilesAsync))).flat()));
-		const types: StrictType[] = [];
-		for (let start = 0; start < files.length; start += filesAtOnce) {
-			types.push(...(await Promise.all(files.slice(start, start + filesAtOnce).map(async (file) => {
-				const modified = await fs.promises.stat(file).then((stat) => stat.mtimeMs, () => undefined);
-				const isKnown = modified === undefined || this.parsed.get(file)?.modified === modified;
-				const text = isKnown ? undefined : await fs.promises.readFile(file, 'utf8').catch(() => undefined);
-				return this.parse(file, modified, text) ?? [];
-			}))).flat());
-		}
+		const types = (await manyAtOnce(files, async (file) => {
+			const modified = await fs.promises.stat(file).then((stat) => stat.mtimeMs, () => undefined);
+			const isKnown = modified === undefined || this.parsed.get(file)?.modified === modified;
+			const text = isKnown ? undefined : await fs.promises.readFile(file, 'utf8').catch(() => undefined);
+			return this.parse(file, modified, text) ?? [];
+		})).flat();
 		if (revision !== this.revision) {
 			return this.rescan();
 		}
