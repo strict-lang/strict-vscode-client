@@ -8,6 +8,7 @@ import { registerRunLenses } from './codeLens';
 import { afterTyping, DecorationController, readSettings, registerDecorationLifecycle, showResultCommand } from './decorations';
 import { diagnosticCode, DiagnosticHighlighter, polishDiagnostic } from './diagnostics';
 import { issueTarget } from './fixes';
+import { CompilerWatch } from './compilerWatch';
 import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
@@ -99,7 +100,8 @@ export function activate(context: vscode.ExtensionContext):
 		}),
 		vscode.workspace.onDidChangeConfiguration((event) => {
 			if (event.affectsConfiguration('strict.root')) {
-				foundRoot = undefined;
+				compiler = new CompilerWatch();
+				lookedAt = -Infinity;
 				void scrunch.discoverWorkspace();
 			} else if (event.affectsConfiguration('strict.slowTestMilliseconds')) {
 				readSettings();
@@ -131,15 +133,21 @@ export async function deactivate(): Promise<void> {
 }
 
 function strictRoot(): string | undefined {
-	if (!foundRoot || performance.now() - foundRoot.at > statusMs) {
-		foundRoot = { root: findStrictRoot(...rootSearch()), at: performance.now() };
+	if (performance.now() - lookedAt > statusMs) {
+		lookAtCompiler();
 	}
-	return foundRoot.root;
+	return compiler.root;
 }
 
 /** The status bar changes and strictRoot looks for a newer strict at most this often, hundreds of tests end one after another. */
 const statusMs = 250;
-let foundRoot: { root: string | undefined; at: number } | undefined;
+let compiler = new CompilerWatch();
+let lookedAt = -Infinity;
+
+function lookAtCompiler(): void {
+	lookedAt = performance.now();
+	compiler.look(findStrictRoot(...rootSearch()));
+}
 
 /** Where findStrictRoot and strictRoots look: strict.root, the workspace folders and this extension. */
 function rootSearch(): [string | undefined, string[], string] {
@@ -258,6 +266,7 @@ function processTerminal(file: string, args: string[], cwd: string,
 }
 
 const memoryRetryMs = 2000;
+const compilerLookMs = 2000;
 
 /** Runs inline tests (`test`) and validators (`check`) with the newest strict compiler, several processes at once. The file in
  * front of the user goes first and alone, everything else only once it is green, then the status bar points to the next problem. */
@@ -284,6 +293,9 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private readonly refreshStatus = atMostEvery(statusMs, () => void vscode.commands.executeCommand(refreshStatusCommand));
 	private readonly showNextSoon = atMostEvery(statusMs, () => this.showNext(this.focus()));
 	private lastFocus = '';
+	private readonly compilerTimer = setInterval(() => this.followCompiler(), compilerLookMs);
+	private compilerVersion = 0;
+	private wasReplaced = false;
 	private holds = 0;
 	private revision = 0;
 	private readonly failedStamps = new Map<string, Promise<string>>();
@@ -305,12 +317,38 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	}
 
 	public dispose(): void {
+		clearInterval(this.compilerTimer);
 		clearTimeout(this.memoryTimer);
 		this.aborts.forEach((abort) => abort.abort());
 		if (this.saveTimer) { clearTimeout(this.saveTimer); void this.memento.update('strict.testResults', this.cache); }
 		this.checks.dispose();
 		this.crashes.dispose();
 		this.nextStatus.dispose();
+	}
+
+	/** Tests what waited while an install replaced strict, and the file in front of the user once with the new one. */
+	private followCompiler(): void {
+		lookAtCompiler();
+		const isNew = compiler.version !== this.compilerVersion;
+		this.compilerVersion = compiler.version;
+		if (isNew && compiler.root) {
+			output.appendLine(`New ${path.join(compiler.root, compilerFile)}`);
+			this.failedStamps.clear();
+			const focus = this.focus();
+			this.enqueue(focus ? [focus] : [], true);
+		} else if (compiler.isReplaced !== this.wasReplaced) {
+			this.next();
+		}
+		this.wasReplaced = compiler.isReplaced;
+	}
+
+	/** Whether an install replaced strict during a run started with version of it, its failure says nothing then. */
+	private isInterrupted(run: StrictRun, version: number): boolean {
+		if (run.exitCode === 0) {
+			return false;
+		}
+		lookAtCompiler();
+		return compiler.isReplaced || compiler.version !== version;
 	}
 
 // On-demand files run at startup only when their bytecode is newer than their source. Dependencies can invalidate it.
@@ -538,7 +576,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		const requested = this.waiting.size > 0 ? [...this.queue].filter((entry) => this.waiting.has(entry)) : [];
 		for (const entry of new Set([...focusedQueue([...this.queue], focus, this.stateOf(focus)), ...requested])) {
 			const isCheck = !entry.endsWith('.strict');
-			if (!root || this.holds || slots === 0 || this.running >= slots && this.checking) {
+			if (!root || compiler.isReplaced || this.holds || slots === 0 || this.running >= slots && this.checking) {
 				break;
 			}
 			if (isCheck ? this.checking : this.running >= slots) {
@@ -584,6 +622,13 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		if (this.memoryTimer) {
 			return;
 		}
+		if (compiler.isReplaced) {
+			this.nextStatus.text = `$(sync~spin) ${compilerFile} is being replaced`;
+			this.nextStatus.tooltip = 'Tests start again with the new one.';
+			this.nextStatus.command = undefined;
+			this.nextStatus.show();
+			return;
+		}
 		if (this.running > 0 || this.checking || this.queue.size > 0 || this.stateOf(focus) !== 'green') {
 			this.nextStatus.hide();
 			return;
@@ -615,12 +660,17 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		this.scrunch().setBusy(file, true);
 		const withLines = this.withLines.delete(file);
 		const revision = this.revision;
+		const version = compiler.version;
 		const project = projectOf(file);
 		const lines = withLines ? [rootArgument(project, root), 'lines'] : [];
 		const result = await runStrict(root, ['test', strictPath(project, file), ...lines, 'unit'], { signal, cwd: project,
 			timeoutMs: vscode.workspace.getConfiguration('strict').get<number>('timeoutSeconds', 60) * 1000 });
 		this.scrunch().setBusy(file, false);
 		if (!this.files.has(file) || signal?.aborted) {
+			return;
+		}
+		if (this.isInterrupted(result, version)) {
+			this.queue.add(file);
 			return;
 		}
 		const counts = withLines ? lineCounts(result.output, project) : undefined;
@@ -715,8 +765,13 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 
 	private async check(root: string, folder: string, signal: AbortSignal): Promise<void> {
 		const project = projectOf(folder);
+		const version = compiler.version;
 		const result = await runCheck(root, strictPath(project, folder), project, signal);
 		if (signal.aborted) {
+			return;
+		}
+		if (this.isInterrupted(result, version)) {
+			this.queue.add(folder);
 			return;
 		}
 		if (!/^Validation issues: \d+$/m.test(result.output)) {

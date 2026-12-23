@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import os = require('os');
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { compilerFile, findStrictRoot } from '../../paths';
 
 const adder = 'has number\nTwice Number\n\tAdder(3).Twice is 6\n\tnumber * 2\n';
 
@@ -162,6 +163,34 @@ suite('editing with the installed strict', function () {
 			fs.rmSync(used);
 		}
 		await until('The end of the check', () => checks === 0, () => checks);
+	});
+
+	test('a file saved while strict is replaced is tested with the new one', async () => {
+		const root = path.join(folder, '..', 'obj', 'Compiler');
+		const installed = findStrictRoot(undefined, [], path.resolve(__dirname, '../../..'))!;
+		fs.mkdirSync(root, { recursive: true });
+		for (const name of fs.readdirSync(installed).filter((file) => file.endsWith('.strict') || file === compilerFile)) {
+			fs.copyFileSync(path.join(installed, name), path.join(root, name));
+		}
+		const compiler = path.join(root, compilerFile);
+		const settings = vscode.workspace.getConfiguration('strict');
+		await settings.update('root', root, vscode.ConfigurationTarget.Workspace);
+		try {
+			const document = await open('Adder.strict');
+			await new Promise((resolve) => setTimeout(resolve, 4000));
+			fs.renameSync(compiler, `${compiler}.old`);
+			fs.writeFileSync(document.uri.fsPath, adder.replace('is 6', 'is 7'));
+			await new Promise((resolve) => setTimeout(resolve, 3000));
+			assert.deepStrictEqual([problems(document), failedTests()], [[], []], 'nothing is wrong with the file');
+			fs.copyFileSync(`${compiler}.old`, compiler);
+			fs.utimesSync(compiler, new Date(), new Date());
+			await until('The test with the new strict', () => failedTests().length > 0, () => problems(document));
+			assert.strictEqual(failedTests()[0].message, 'Expected 7, got 6');
+			fs.writeFileSync(document.uri.fsPath, adder);
+			await until('The repair', () => failedTests().length === 0, failedTests);
+		} finally {
+			await settings.update('root', undefined, vscode.ConfigurationTarget.Workspace);
+		}
 	});
 
 	test('types using a deleted one of another folder fail', async () => {

@@ -18,8 +18,9 @@ export function registerLanguageStatus(root: () => string | undefined, candidate
 	let shown: string | undefined;
 	const update = async () => {
 		const folder = root();
-		const build = `${folder} ${folder && fs.statSync(path.join(folder, compilerFile), { throwIfNoEntry: false })?.mtimeMs}`;
-		if (build === shown) {
+		const built = folder && fs.statSync(path.join(folder, compilerFile), { throwIfNoEntry: false })?.mtimeMs;
+		const build = `${folder} ${built}`;
+		if (build === shown || folder && !built) {
 			return;
 		}
 		shown = build;
