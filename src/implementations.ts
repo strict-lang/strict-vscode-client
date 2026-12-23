@@ -3,8 +3,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { crashText, runStrict, StrictRun, testDuration, testResults } from './nativeCompiler';
 import { compilerFile, strictPath } from './paths';
-import { isTest } from './scrunchDiscover';
-import { isNamed, keywords, parseType, resolve, Resolved, Scope, StrictMethod, StrictType, typeNamed } from './strictIndex';
+import { isTest, typeNameFromPath } from './scrunchDiscover';
+import {
+	isNamed, keywords, parseType, resolve, Resolved, Scope, splitArguments, StrictMethod, StrictType, typeNamed
+} from './strictIndex';
 
 export type ExistingCall = { owner: StrictType; method: StrictMethod; call?: string };
 export type SharedRun = { bodies: Promise<string[]>; waiting: Array<() => boolean> };
@@ -219,14 +221,37 @@ export function unfinishedTest(line: string): string | undefined {
 	return left && !implementationStart.test(left) ? left : undefined;
 }
 
-/** Copy of source with `expression is <placeholder fitting resolved>` as the first test of method (`is ()` crashes Strict,
- * lists take `(0)`), unfinished tests and other methods without implementation are left out: Strict can not run them. */
-export function withEvaluation(source: string, method: StrictMethod, expression: string, resolved?: Resolved):
+/** Copy of source with expression as the body of a new first method, tested on the default instance of typeName against a value
+ * it hardly has: tests may not read members or parameters themselves, so the method gets the parameters of method it uses.
+ * Without a resolved type `expression is 0` is the first test of method. Unfinished tests and other methods without
+ * implementation are left out: Strict can not run them. */
+export function withEvaluation(source: string, method: StrictMethod, expression: string, typeName: string, resolved?: Resolved):
 	{ text: string; test: string } {
-	const name = resolved?.type.name;
-	const test = `${grouped(expression)} is ${name === 'Text' ? '""' : name === 'Boolean' ? 'true' : name === 'List' ? '(0)' : '0'}`;
-	const text = withImplementation(source, method, method.implementation.join('\n').slice(1), [test, ...method.tests]);
-	return { text: text.split('\n').filter((line) => unfinishedTest(line) === undefined).join('\n'), test };
+	const finished = (text: string) => text.split('\n').filter((line) => unfinishedTest(line) === undefined);
+	if (!resolved) {
+		const test = `${grouped(expression)} is 0`;
+		return { text: finished(withImplementation(source, method, method.implementation.join('\n').slice(1),
+			[test, ...method.tests])).join('\n'), test };
+	}
+	const used = method.parameters.filter((parameter) => new RegExp(`(?<![.\\w])${parameter.name}\\b`).test(expression));
+	const written = splitArguments(/^[^(]*\((.*)\)/.exec(method.header)?.[1] ?? '');
+	const values = used.map((parameter) => written.find((text) => text.startsWith(`${parameter.name} `))?.split('= ')[1] ??
+		defaultValue(parameter.type));
+	const type = resolved.element ? `${resolved.type.name}(${resolved.element})` : resolved.type.name;
+	const header = used.length > 0 ? `(${used.map((parameter) => `${parameter.name} ${parameter.type}`).join(', ')})` : '';
+	const isPlain = resolved.type.name === 'List' || defaultValue(type) !== type;
+	const test = `${typeName}.EvaluatedHere${used.length > 0 ? `(${values.join(', ')})` : ''} is ${isPlain ? '' : 'not '}${defaultValue(type)}`;
+	const pending = parseType('', source).methods.filter((other) => pendingTests(other));
+	const lines = finished(source.split(/\r?\n/).filter((_line, index) =>
+		!pending.some((other) => other.line <= index && index <= other.endLine)).join('\n'));
+	const first = parseType('', lines.join('\n')).methods[0]?.line ?? lines.length;
+	lines.splice(first, 0, `EvaluatedHere${header} ${type}`, `\t${test}`, `\t${expression}`);
+	return { text: lines.join('\n'), test };
+}
+
+/** Plainest value of type as Strict code, other types stand for their default instance. */
+function defaultValue(type: string): string {
+	return new Map([['Number', '0'], ['Text', '""'], ['Boolean', 'false'], ['List', '(0)']]).get(type) ?? type;
 }
 
 /** expression in brackets when its outermost operator is and, or, xor or then: they bind weaker than is, a bracketed value
@@ -260,18 +285,19 @@ export function evaluated(evaluation: { text: string; test: string }, run: Stric
 	if (result?.actual !== undefined) {
 		return { value: result.actual };
 	}
-	const passed = result && run.output.split(/\r?\n/).some((line) => line.startsWith('Test passed: ') &&
+	const placeholder = evaluation.test.slice(evaluation.test.lastIndexOf(' is ') + 4);
+	const passed = result && !placeholder.startsWith('not ') && run.output.split(/\r?\n/).some((line) => line.startsWith('Test passed: ') &&
 		line.replace(testDuration, '').endsWith(`:line ${result.lineNumber + 1}`));
 	const error = result?.consoleOutput ?? crashText(run) ?? result?.message ?? `Strict did not run ${evaluation.test}`;
-	return passed ? { value: evaluation.test.slice(evaluation.test.lastIndexOf(' is ') + 4) }
-		: { error: error.split('\n')[0].replace(/ in \S*?([^\\/\s]+\.strict):\d+$/, ' in $1') };
+	return passed ? { value: placeholder } : { error: error.split('\n')[0].replace(/^(?:\S*?\.strict:line \d+: )/, '')
+		.replace(/ in \S*?([^\\/\s]+\.strict):\d+$/, ' in $1') };
 }
 
 /** Value of expression in the context of method, evaluated as its first test of file with source, run in project, the project
  * folder of file. */
 export async function evaluate(root: string, project: string, file: string, source: string, method: StrictMethod,
 	expression: string, resolved?: Resolved): Promise<Evaluation> {
-	const evaluation = withEvaluation(source, method, expression, resolved);
+	const evaluation = withEvaluation(source, method, expression, typeNameFromPath(file), resolved);
 	return evaluated(evaluation, await testText(root, project, file, evaluation.text));
 }
 

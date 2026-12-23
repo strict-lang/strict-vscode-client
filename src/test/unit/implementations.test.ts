@@ -125,37 +125,44 @@ suite('implementations', () => {
 			'\tconstant done = celsius is', '\t\tcelsius is'].map(unfinishedTest),
 		['Temperature(3).Doubled', 'Temperature(3).Doubled', undefined, undefined, undefined]));
 
-	test('withEvaluation tests the expression first against a placeholder of its type, without lines Strict can not run', () => {
+	test('withEvaluation tests the expression first as a method of its type, without lines Strict can not run', () => {
 		const unfinished = temperature.replace('\tcelsius * 2', '\tTemperature(3).Doubled is ?\n\tcelsius * 2');
 		const doubled = parseType('C:/Code/Temperature.strict', unfinished).methods[2];
-		const evaluation = withEvaluation(unfinished, doubled, '"hi" + "there"', { type: text });
-		assert.deepStrictEqual(evaluation.text.split('\n'), ['has celsius Number', 'Limited(low Number, high Number) Number',
+		const evaluation = withEvaluation(unfinished, doubled, '"hi" + "there"', 'Temperature', { type: text });
+		assert.deepStrictEqual(evaluation.text.split('\n'), ['has celsius Number', 'EvaluatedHere Text',
+			'\tTemperature.EvaluatedHere is ""', '\t"hi" + "there"', 'Limited(low Number, high Number) Number',
 			'\tTemperature(30).Limited(0, 20) is 20', '\tcelsius > high then high else celsius < low then low else celsius',
-			'Doubled Number', '\t"hi" + "there" is ""', '\tTemperature(2).Doubled is 4',
+			'Doubled Number', '\tTemperature(2).Doubled is 4',
 			'\tcelsius * 2']);
-		assert.deepStrictEqual([undefined, { type: number }, { type: list, element: 'Number' },
+		assert.deepStrictEqual([undefined, { type: number }, { type: list, element: 'Number' }, { type: vector },
 			{ type: parseType('C:/Strict/Boolean.strict', '') }].map((resolved) =>
-			withEvaluation(unfinished, doubled, 'celsius', resolved).test),
-		['celsius is 0', 'celsius is 0', 'celsius is (0)', 'celsius is true']);
+			withEvaluation(unfinished, doubled, 'celsius', 'Temperature', resolved).test), ['celsius is 0', ...['0', 'List(Number)',
+			'not Vector2', 'false'].map((value) => `Temperature.EvaluatedHere is ${value}`)]);
+		const limited = parseType('C:/Code/Temperature.strict', 'Limited(low Number, texts Texts, high Number = 9) Number\n\tlow').methods[0];
+		assert.deepStrictEqual(withEvaluation('Limited(low Number, texts Texts, high Number = 9) Number\n\tlow', limited,
+			'texts.Length + high', 'Temperature', { type: number }).text.split('\n').slice(0, 3),
+		['EvaluatedHere(texts Texts, high Number) Number', '\tTemperature.EvaluatedHere(Texts, 9) is 0', '\ttexts.Length + high']);
 		assert.deepStrictEqual(['celsius > 0 and celsius < 9', 'celsius > 0 then 1 else 2', 'Limited(0 or 1, 2)', '"a or b"']
-			.map((expression) => withEvaluation(unfinished, doubled, expression).test), ['(celsius > 0 and celsius < 9) is 0',
+			.map((expression) => withEvaluation(unfinished, doubled, expression, 'Temperature').test), ['(celsius > 0 and celsius < 9) is 0',
 			'(celsius > 0 then 1 else 2) is 0', 'Limited(0 or 1, 2) is 0', '"a or b" is 0']);
 	});
 
 	test('evaluated is the value after got: as Strict code, the placeholder when the test passed, else the error of Strict', () => {
 		const at = 'in Doubled at ../Temp/strict-1/Temperature.strict:line 6';
 		const evaluation = (expression: string, output: string, resolved?: Resolved, exitCode = 1) => evaluated(
-			withEvaluation(temperature, own.methods[2], expression, resolved), { exitCode, durationMs: 1, output });
+			withEvaluation(temperature, own.methods[2], expression, 'Temperature', resolved), { exitCode, durationMs: 1, output });
 		assert.deepStrictEqual(evaluation('celsius * 3', `Test failed: celsius * 3 is 0 ${at}\n  got: 9\n1 tests failed in x`),
 			{ value: '9' });
 		assert.deepStrictEqual(evaluation('celsius * 3', `Test passed: celsius * 3 is 0 ${at} (0.01 ms)\nAll tests passed in x`,
 			undefined, 0), { value: '0' });
-		assert.deepStrictEqual(evaluation('"a b".Split(" ")', `Test failed: "a b".Split(" ") is (0) ${at}\n  got: ("a", "b")`,
+		assert.deepStrictEqual(evaluation('"a b".Split(" ")', 'Test failed: Temperature.EvaluatedHere is List(Text) in ' +
+			'EvaluatedHere at ../Temp/strict-1/Temperature.strict:line 3\n  got: ("a", "b")',
 			{ type: list, element: 'Text' }), { value: '("a", "b")' });
 		assert.deepStrictEqual(evaluation('Error("Zero")', `Test failed: Error("Zero") is 0 ${at}\n  got: Error("Zero")\n` +
 			'\tat Temperature.$Tests in Temp/Temperature.strict:line 6'), { value: 'Error("Zero")' });
 		assert.deepStrictEqual(evaluation('scaled', 'NameNotFound: scaled used in ./../Temp/strict-1/Temperature.strict:6'),
 			{ error: 'NameNotFound: scaled used in Temperature.strict' });
+		assert.deepStrictEqual(evaluation('scaled', './Temperature.strict:line 6: NameNotFound: scaled'), { error: 'NameNotFound: scaled' });
 		assert.deepStrictEqual(evaluation('celsius / 0', `Test failed: celsius / 0 is 0 ${at}`, undefined, 3221225477),
 			{ error: 'Strict crashed with exit code 3221225477' });
 	});
