@@ -11,7 +11,7 @@ import { issueTarget } from './fixes';
 import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
-	affectedFiles, checkIssues, crashLocation, crashText, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
+	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
 	memoryNow, nextProblem, Problem, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
 	withoutLocation
 } from './nativeCompiler';
@@ -21,7 +21,7 @@ import {
 import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath, usesSource } from './scrunchCache';
 import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDiscover';
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
-import { inSlices } from './slices';
+import { inSlices, manyAtOnce } from './slices';
 import { rememberClient, stopOwnServers } from './strictServers';
 import { detectedTasks, nativeGame, runTargets, StrictTask, taskCommand } from './tasks';
 
@@ -394,18 +394,29 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		signal?.removeEventListener('abort', stop);
 	}
 
-	public changed(file: string): void {
+	/** Tests changed files, then all using them or a deleted one. Every file is read once: a git pull changes hundreds. Files with
+	 * unsaved text are not tested themselves, the lines of the results would be those of the disk. */
+	public async changed(changed: string[], deleted: string[] = [], unsaved: string[] = []): Promise<void> {
 		this.revision++; this.failedStamps.clear();
-		const isNew = !this.files.has(file);
-		this.files.add(file);
-		const sources = new Map([...this.files].map((known) => [known, readText(known)]));
-		const uses = (known: string) => !isNew && this.outcomes.get(known) && isNewer(strictBinaryPath(known), known)
-			? usesSource(known, file) : undefined;
-		this.enqueue([file, path.dirname(file), ...affectedFiles(file, sources, uses).filter((other) => !this.isOnDemand(other))], true);
+		const added = changed.filter((file) => !this.files.has(file));
+		changed.forEach((file) => this.files.add(file));
+		deleted.forEach((file) => this.forget(file));
+		const tested = changed.filter((file) => !unsaved.includes(file));
+		const first = [...tested, ...new Set([...changed, ...deleted].map((file) => path.dirname(file)))];
+		this.enqueue(first, true);
+		const sources = new Map(await manyAtOnce([...this.files], async (file) =>
+			[file, await fs.promises.readFile(file, 'utf8').catch(() => '')] as const));
+		const known = [...changed.filter((file) => !added.includes(file)), ...deleted];
+		const uses = (file: string) => this.outcomes.get(file) && isNewer(strictBinaryPath(file), file) ? usesSource(file, ...known) : undefined;
+		const affected = [...known.length > 0 ? await affectedFiles(known, sources, uses) : [],
+			...added.length > 0 ? await dependents(added, sources) : []];
+		const others = [...new Set(affected)].filter((file) => this.files.has(file) && !changed.includes(file) && !this.isOnDemand(file));
+		this.enqueue([...first.filter((entry) => this.queue.has(entry)), ...others], true);
 	}
 
-	public deleted(file: string): void {
-		this.revision++; this.failedStamps.clear();
+	private forget(file: string): void {
+		this.aborts.get(file)?.abort();
+		this.queue.delete(file);
 		this.files.delete(file);
 		this.outcomes.delete(file);
 		this.retests.delete(file);

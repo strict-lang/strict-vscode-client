@@ -446,18 +446,18 @@ suite('native compiler', () => {
 		assert.deepStrictEqual(hints.map((issue) => [issue.line, issue.rule, issue.isHint]), [[5, 'Hint', true]]);
 	});
 
-	test('dependents follow type names transitively and skip unrelated files', () => {
+	test('dependents follow type names transitively and skip unrelated files', async () => {
 		const sources = new Map([
 			['C:/Strict/Number.strict', 'has value'],
 			['C:/Strict/Counter.strict', 'has number Number'],
 			['C:/Strict/Examples/Clock.strict', 'has counter Counter'],
 			['C:/Strict/Examples/Hello.strict', 'Run\n\tlogger.Log("Hi")']
 		]);
-		assert.deepStrictEqual(dependents('C:/Strict/Number.strict', sources),
+		assert.deepStrictEqual(await dependents(['C:/Strict/Number.strict'], sources),
 			['C:/Strict/Counter.strict', 'C:/Strict/Examples/Clock.strict']);
 	});
 
-	test('a change tests only files whose passing run used it, only files without one are guessed by name', () => {
+	test('a change tests only files whose passing run used it, only files without one are guessed by name', async () => {
 		const sources = new Map([
 			['Menu.strict', 'has art'],
 			['Failing.strict', 'has shop'],
@@ -466,9 +466,21 @@ suite('native compiler', () => {
 			['Shop.strict', 'has menu Menu']
 		]);
 		const used = new Map([['Comment.strict', false], ['Game.strict', true], ['Shop.strict', true]]);
-		assert.deepStrictEqual(affectedFiles('Menu.strict', sources, (file) => used.get(file)), ['Shop.strict', 'Game.strict']);
+		assert.deepStrictEqual(await affectedFiles(['Menu.strict'], sources, (file) => used.get(file)), ['Shop.strict', 'Game.strict']);
 		sources.set('Failing.strict', 'has shop Shop');
-		assert.deepStrictEqual(affectedFiles('Menu.strict', sources, (file) => used.get(file)),
+		assert.deepStrictEqual(await affectedFiles(['Menu.strict'], sources, (file) => used.get(file)),
 			['Shop.strict', 'Game.strict', 'Failing.strict']);
+	});
+
+	test('a pull asks once per file which changed and deleted ones it used', async () => {
+		const sources = new Map(Array.from({ length: 300 }, (_, index) => [`Type${index}.strict`, `has number\nhas other Type${index + 1}`]));
+		const changed = Array.from({ length: 100 }, (_, index) => `Type${index * 2}.strict`);
+		let asked = 0;
+		const affected = await affectedFiles([...changed, 'Type300.strict'], sources, (file) => {
+			asked++;
+			return changed.includes(`Type${Number(/\d+/.exec(file)![0]) + 1}.strict`) || file === 'Type299.strict';
+		});
+		assert.strictEqual(asked, 200);
+		assert.deepStrictEqual(affected, [...Array.from({ length: 99 }, (_, index) => `Type${index * 2 + 1}.strict`), 'Type299.strict']);
 	});
 });

@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { compilerFile, normalizeFsPath } from './paths';
 import { discoverStrictTests, isSlowHeader, typeNameFromPath } from './scrunchDiscover';
+import { inSlices } from './slices';
 import { rememberClient } from './strictServers';
 import { TestRunnerNotification } from './testResults';
 
@@ -331,28 +332,36 @@ export function lineValues(output: string, root: string): LineValue[] {
 	});
 }
 
-// Type mentions approximate dependencies; common names add false matches, and long chains cost O(n²).
-export function dependents(changed: string, sources: Map<string, string>): string[] {
-	let remaining = [...sources].filter(([file]) => file !== changed);
-	const affected = [changed];
-	for (let index = 0; index < affected.length && remaining.length > 0; index++) {
-		const name = new RegExp(`\\b${typeNameFromPath(affected[index])}\\b`);
-		const hits = remaining.filter(([, text]) => name.test(text));
-		remaining = remaining.filter((entry) => !hits.includes(entry));
-		affected.push(...hits.map(([file]) => file));
+/** The files naming each type of sources and changed, every text is read once however many types changed. */
+async function mentions(changed: string[], sources: Map<string, string>): Promise<Map<string, string[]>> {
+	const naming = new Map([...changed, ...sources.keys()].map((file) => [typeNameFromPath(file), [] as string[]]));
+	await inSlices(sources, ([file, text]) => new Set(text.match(/\w+/g)).forEach((word) => naming.get(word)?.push(file)));
+	return naming;
+}
+
+/** The files naming a type of changed, then the ones naming those and so on. Common names add false matches. */
+export async function dependents(changed: string[], sources: Map<string, string>, naming?: Map<string, string[]>): Promise<string[]> {
+	naming ??= await mentions(changed, sources);
+	const affected = new Set(changed);
+	for (const file of affected) {
+		naming.get(typeNameFromPath(file))?.forEach((other) => affected.add(other));
 	}
-	return affected.slice(1);
+	return [...affected].slice(new Set(changed).size);
 }
 
 /** Files to test again after changed: those whose passing run used it as Strict lists them (uses), the ones naming it first. For
  * files without a valid list (uses is undefined: failed, changed since or never tested) dependents guesses. */
-export function affectedFiles(changed: string, sources: Map<string, string>, uses: (file: string) => boolean | undefined): string[] {
-	const used = new Map([...sources.keys()].filter((file) => file !== changed).map((file) => [file, uses(file)]));
+export async function affectedFiles(changed: string[], sources: Map<string, string>, uses: (file: string) => boolean | undefined):
+	Promise<string[]> {
+	const own = new Set(changed);
+	const naming = await mentions(changed, sources);
+	const used = new Map<string, boolean | undefined>();
+	await inSlices(sources.keys(), (file) => own.has(file) || used.set(file, uses(file)));
 	const listed = [...used.keys()].filter((file) => used.get(file));
-	const name = new RegExp(`\\b${typeNameFromPath(changed)}\\b`);
-	const direct = listed.filter((file) => name.test(sources.get(file)!));
-	const guessed = [...used.values()].includes(undefined) ? dependents(changed, sources).filter((file) => used.get(file) === undefined) : [];
-	return [...direct, ...listed.filter((file) => !direct.includes(file)), ...guessed];
+	const direct = new Set(changed.flatMap((file) => naming.get(typeNameFromPath(file))!));
+	const guessed = [...used.values()].includes(undefined)
+		? (await dependents(changed, sources, naming)).filter((file) => used.get(file) === undefined) : [];
+	return [...listed.filter((file) => direct.has(file)), ...listed.filter((file) => !direct.has(file)), ...guessed];
 }
 
 /** Whether a folder of file, a path relative to the workspace, is one of folders (strict.onDemandFolders). */

@@ -46,21 +46,33 @@ function listedSources(file: string): Buffer | undefined {
 	} catch { return undefined; } finally { if (descriptor !== undefined) { fs.closeSync(descriptor); } }
 }
 
-/** Whether the last passing run of file used source (or a namesake in another folder), undefined when Strict lists nothing. */
-export function usesSource(file: string, source: string): boolean | undefined {
+/** Whether the last passing run of file used one of sources (or a namesake in another folder), undefined when Strict lists nothing. */
+export function usesSource(file: string, ...sources: string[]): boolean | undefined {
 	const data = listedSources(file);
-	const name = [...path.basename(source)].map((character) => character.codePointAt(0)!);
-	return data && (data.includes(sevenBits([name.length, ...name])) || data.includes(sevenBits(['/'.charCodeAt(0), ...name])));
+	const names = data && namesIn(data);
+	const changed = new Set(sources.map((source) => path.basename(source)));
+	return names?.some((name) => changed.has(name.slice(name.lastIndexOf('/') + 1)));
 }
 
-function sevenBits(numbers: number[]): Buffer {
-	return Buffer.from(numbers.flatMap((number) => {
-		const bytes: number[] = [];
-		for (let rest = number; rest > 0; rest = Math.floor(rest / 128)) {
-			bytes.push(rest % 128 + (rest >= 128 ? 128 : 0));
-		}
-		return bytes;
-	}));
+/** The names in what listedSources returned, undefined when it is no complete table. */
+function namesIn(data: Buffer): string[] | undefined {
+	const integers: number[] = [];
+	let number = 0, scale = 1;
+	for (const byte of data) {
+		number += (byte % 128) * scale;
+		if (!Number.isSafeInteger(number) || scale > 2 ** 49) { return undefined; }
+		if (byte < 128) { integers.push(number); number = 0; scale = 1; } else { scale *= 128; }
+	}
+	const start = 1 + integers[0], count = integers[1], names: string[] = [];
+	if (scale !== 1 || !count || integers.length < start + 1 + count) { return undefined; }
+	let position = 2;
+	for (let index = 0; index < count; index++) {
+		const length = integers[position++];
+		if (!Number.isInteger(length) || length < 1 || position + length > start) { return undefined; }
+		names.push(String.fromCodePoint(...integers.slice(position, position + length)));
+		position += length;
+	}
+	return position === start ? names : undefined;
 }
 
 /** Fingerprint of the sources Strict lists for file, as they are now: unchanged since a passing run, Strict would answer from its
@@ -78,25 +90,8 @@ export function cachedInputs(file: string, cwd: string, compiler: string, stamps
 		return known;
 	};
 	try {
-		const integers: number[] = [];
-		let number = 0, scale = 1;
-		for (const byte of data) {
-			number += (byte % 128) * scale;
-			if (!Number.isSafeInteger(number) || scale > 2 ** 49) { return undefined; }
-			if (byte < 128) { integers.push(number); number = 0; scale = 1; } else { scale *= 128; }
-		}
-		if (scale !== 1) { return undefined; }
-		const start = 1 + integers[0], count = integers[1], hash = createHash('sha256').update(data);
-		if (!count || integers.length < start + 1 + count) { return undefined; }
-		let position = 2, listed = '';
-		for (let index = 0; index < count; index++) {
-			const length = integers[position++];
-			if (!Number.isInteger(length) || length < 1 || position + length > start) { return undefined; }
-			const name = String.fromCodePoint(...integers.slice(position, position + length));
-			position += length;
-			listed += `${name}\0${stamp(name)}\0`;
-		}
-		return position !== start ? undefined : hash.update(listed).update(compiler).update(stamp(compiler).split(':')[0]).digest('hex');
+		const listed = namesIn(data)?.map((name) => `${name}\0${stamp(name)}\0`).join('');
+		return listed && createHash('sha256').update(data).update(listed).update(compiler).update(stamp(compiler).split(':')[0]).digest('hex');
 	} catch { return undefined; }
 }
 

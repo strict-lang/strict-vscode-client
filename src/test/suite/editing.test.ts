@@ -99,6 +99,45 @@ suite('editing with the installed strict', function () {
 		assert.ok(!isHeld(), 'tests run again while the game runs');
 	});
 
+	test('a file changed on disk keeps its unsaved text and is tested once that is discarded', async () => {
+		const settings = vscode.workspace.getConfiguration('files', { languageId: 'strict' });
+		await settings.update('autoSave', 'off', vscode.ConfigurationTarget.Workspace, true);
+		try {
+			const document = await open('Adder.strict');
+			await vscode.window.activeTextEditor!.edit((edit) => edit.insert(new vscode.Position(1, 0), 'constant Unsaved = 7\n'));
+			const text = document.getText();
+			fs.writeFileSync(document.uri.fsPath, adder.replace('is 6', 'is 7'));
+			await new Promise((resolve) => setTimeout(resolve, 3000));
+			assert.deepStrictEqual([document.isDirty, document.getText(), failedTests()], [true, text, []]);
+			await vscode.commands.executeCommand('workbench.action.files.revert');
+			await until('The failure', () => failedTests().length > 0, () => problems(document));
+			assert.strictEqual(failedTests()[0].line, 2);
+			fs.writeFileSync(document.uri.fsPath, adder);
+			await until('The repair', () => failedTests().length === 0, failedTests);
+		} finally {
+			await settings.update('autoSave', undefined, vscode.ConfigurationTarget.Workspace, true);
+		}
+	});
+
+	test('types using a deleted one of another folder fail', async () => {
+		for (const name of ['Lent', 'Lender']) {
+			fs.mkdirSync(path.join(folder, name), { recursive: true });
+		}
+		const lent = path.join(folder, 'Lent', 'Lent.strict');
+		fs.writeFileSync(lent, 'has number\nDoubled Number\n\tLent(4).Doubled is 8\n\tnumber * 2\n');
+		const lender = vscode.Uri.file(path.join(folder, 'Lender', 'Lender.strict'));
+		fs.writeFileSync(lender.fsPath, 'has number\nLending Number\n\tLender(4).Lending is 9\n\tLent(number).Doubled + 1\n');
+		const binary = path.join(folder, 'Lender', 'obj', 'Lender.strictbinary');
+		await until('The test', () => fs.existsSync(binary), () => fs.readdirSync(path.join(folder, 'Lender')));
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+		fs.rmSync(lent);
+		const errors = () => vscode.languages.getDiagnostics(lender).map((problem) => problem.message);
+		await until('The error', () => errors().length > 0, errors);
+		assert.match(errors().join('\n'), /Lent/);
+		fs.rmSync(lender.fsPath);
+		await until('The end of the error', () => errors().length === 0, errors);
+	});
+
 	test('hover shows the type, go to definition opens it', async () => {
 		fs.writeFileSync(path.join(folder, 'Usage.strict'), 'has adder\nFour Number\n\tUsage(Adder(2)).Four is 4\n\tadder.Twice\n' +
 			'More(times Number) Number\n\tUsage(Adder(2)).More(2) is 4\n\tadder.number * times\n');

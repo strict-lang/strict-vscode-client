@@ -28,6 +28,7 @@ import {
 	window,
 	workspace
 } from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 import { afterTyping, DecorationController, slowTestMilliseconds } from './decorations';
 import { gitIgnored, LineCount, LineValue, Problem } from './nativeCompiler';
@@ -52,7 +53,7 @@ import {
 	TimingHistory,
 	visibleMethods
 } from './scrunchModel';
-import { inSlices } from './slices';
+import { inSlices, manyAtOnce } from './slices';
 import {
 	formatDuration,
 	formatErrorSummary,
@@ -72,12 +73,15 @@ const slowProcessMs = 1000;
 /** Source of the errors `strict test` reports (ParsingFailed, TypeNotFound, crashes), the only errors failing tests. */
 export const testErrorSource = 'strict test';
 
+/** More changes at once are collected until none came for manyChangesMs, git writes its files one after another. */
+const manyChanges = 10;
+const manyChangesMs = 250;
+
 export type ScrunchTester = {
 	testAll(files: string[]): Promise<void>;
 	retest(files: string[], signal?: AbortSignal, withLines?: boolean): Promise<void>;
 	run(uri: Uri, methodName: string, signal?: AbortSignal): Promise<void>;
-	changed(file: string): void;
-	deleted(file: string): void;
+	changed(changed: string[], deleted: string[], unsaved: string[]): Promise<void>;
 	frameFile(printed: string, file: string): string;
 };
 
@@ -87,6 +91,11 @@ export class ScrunchController implements Disposable {
 	private readonly results = new Map<string, Map<number, TestRunnerNotification>>();
 	private readonly methods = new Map<string, DiscoveredMethod[]>();
 	private readonly changedFiles = new ChangedFiles();
+	/** What happened to files since the last applyChanges. */
+	private readonly changes = new Map<string, 'saved' | 'changed' | 'deleted'>();
+	private applying: Promise<void> | undefined;
+	/** Files that changed on disk while the editor had unsaved text of them, tested once that is saved or discarded. */
+	private readonly unsaved = new Set<string>();
 	private readonly outdated = new OutdatedFiles();
 	private publishTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Fingerprints of the results each file was last published with, only changed files are published again. */
@@ -130,16 +139,20 @@ export class ScrunchController implements Disposable {
 		this.watchers.push(workspace.createFileSystemWatcher('**/*.strict'));
 		for (const watcher of this.watchers) {
 			this.disposables.push(watcher);
-			watcher.onDidCreate((uri) => void this.onDiskChange(uri));
-			watcher.onDidChange((uri) => void this.onDiskChange(uri));
-			watcher.onDidDelete((uri) => this.onDiskDelete(uri));
+			watcher.onDidCreate((uri) => this.onDiskChange(uri));
+			watcher.onDidChange((uri) => this.onDiskChange(uri));
+			watcher.onDidDelete((uri) => this.onDiskChange(uri, 'deleted'));
 		}
 		this.disposables.push(workspace.onDidSaveTextDocument((document) => {
 			if (document.languageId === 'strict' && workspace.getWorkspaceFolder(document.uri)) {
-				void this.onDiskChange(document.uri);
+				this.onDiskChange(document.uri, 'saved');
 			}
 		}));
+		this.disposables.push(workspace.onDidCloseTextDocument((document) => this.showDisk(document.uri)));
 		this.disposables.push(workspace.onDidChangeTextDocument((event) => {
+			if (!event.document.isDirty) {
+				this.showDisk(event.document.uri);
+			}
 			const fileItem = event.document.languageId === 'strict' && event.document.isDirty
 				? this.findFileItem(event.document.uri) : undefined;
 			if (fileItem && this.outdated.add(keyOf(event.document.uri))) {
@@ -406,28 +419,69 @@ export class ScrunchController implements Disposable {
 		this.refreshCoverage(uri);
 	}
 
-	// Concurrent new files share one git ignore check and may miss folders ignored after it starts.
-	/** Tests a changed file, asks git again for a new one, it can be in a folder ignored since (a worktree, new artifacts). */
-	private async onDiskChange(uri: Uri): Promise<void> {
-		if (!this.changedFiles.isChanged(uri.fsPath)) {
-			return;
+	/** Collects what happens to files, a git pull or another branch changes hundreds at once. */
+	private onDiskChange(uri: Uri, change: 'saved' | 'changed' | 'deleted' = 'changed'): void {
+		if (change !== 'changed' || this.changes.get(uri.fsPath) !== 'saved') {
+			this.changes.set(uri.fsPath, change);
 		}
-		const folder = workspace.getWorkspaceFolder(uri);
-		if (folder && !this.methods.has(keyOf(uri)) && !this.isIgnored(uri)) {
-			this.ignored.set(folder.uri.toString(), await gitIgnored(folder.uri.fsPath));
-		}
-		if (this.isIgnored(uri)) {
-			return;
-		}
-		this.invalidate(uri);
-		await this.discoverFile(uri);
-		this.tester.changed(uri.fsPath);
+		this.applying ??= this.applyChanges().finally(() => this.applying = undefined);
 	}
 
-	private onDiskDelete(uri: Uri): void {
-		this.changedFiles.forget(uri.fsPath);
-		this.removeFile(uri);
-		this.tester.deleted(uri.fsPath);
+	/** The unsaved text of uri was saved or discarded, the editor shows the disk again. */
+	private showDisk(uri: Uri): void {
+		if (this.unsaved.delete(keyOf(uri))) {
+			this.onDiskChange(uri, 'saved');
+		}
+	}
+
+	private async applyChanges(): Promise<void> {
+		while (this.changes.size > 0) {
+			await new Promise((resolve) => setImmediate(resolve));
+			for (let known = 0; this.changes.size > manyChanges && this.changes.size > known;) {
+				known = this.changes.size;
+				await new Promise((resolve) => setTimeout(resolve, manyChangesMs));
+			}
+			const changes = [...this.changes];
+			this.changes.clear();
+			await this.applyChange(changes);
+		}
+	}
+
+	/** Tests changed files and those using changed or deleted ones. Unsaved text wins: its file keeps its marks and results. */
+	private async applyChange(changes: Array<[string, 'saved' | 'changed' | 'deleted']>): Promise<void> {
+		const deleted: string[] = [], changed: string[] = [], unsaved: string[] = [];
+		const dirty = new Set(workspace.textDocuments.filter((document) => document.isDirty).map((document) => keyOf(document.uri)));
+		await inSlices(changes, ([file, change]) => {
+			if (isGone(file, change === 'deleted')) {
+				this.changedFiles.forget(file);
+				this.removeFile(Uri.file(file));
+				deleted.push(file);
+			} else if (this.changedFiles.isChanged(file)) {
+				changed.push(file);
+				if (change !== 'saved' && dirty.has(keyOf(Uri.file(file)))) {
+					this.changedFiles.forget(file);
+					this.unsaved.add(keyOf(Uri.file(file)));
+					unsaved.push(file);
+				}
+			}
+		});
+		await this.askGitForNew(changed.map((file) => Uri.file(file)));
+		const tested = changed.filter((file) => !this.isIgnored(Uri.file(file)));
+		await manyAtOnce(tested.filter((file) => !unsaved.includes(file)), async (file) => {
+			this.invalidate(Uri.file(file));
+			await this.discoverFile(Uri.file(file));
+		});
+		if (tested.length + deleted.length > 0) {
+			await this.tester.changed(tested, deleted, unsaved);
+		}
+	}
+
+	/** A new file can be in a folder git ignores since (a worktree, new artifacts). */
+	private async askGitForNew(uris: Uri[]): Promise<void> {
+		const folders = new Set(uris.filter((uri) => !this.methods.has(keyOf(uri)) && !this.isIgnored(uri)).map((uri) =>
+			workspace.getWorkspaceFolder(uri)));
+		await Promise.all([...folders].map(async (folder) =>
+			folder && this.ignored.set(folder.uri.toString(), await gitIgnored(folder.uri.fsPath))));
 	}
 
 	private invalidate(uri: Uri): void {
@@ -906,6 +960,15 @@ export class ScrunchController implements Disposable {
 		const folder = workspace.getWorkspaceFolder(uri);
 		return /\/(bin|obj|node_modules|\.git)\//i.test(`/${normalized}/`) ||
 			isIgnoredBy(uri.fsPath, (folder && this.ignored.get(folder.uri.toString())) ?? new Set());
+	}
+}
+
+/** Whether file is not there, or only with other capitals after it was renamed to them. */
+function isGone(file: string, wasDeleted: boolean): boolean {
+	try {
+		return !fs.existsSync(file) || wasDeleted && path.basename(fs.realpathSync.native(file)) !== path.basename(file);
+	} catch {
+		return true;
 	}
 }
 
