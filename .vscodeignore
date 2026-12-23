@@ -25,3 +25,4 @@ out/*.py
 out/write-probe.txt
 Plan.md
 *.patch
+obj/**

@@ -442,7 +442,7 @@
           "type": "number",
           "default": 20,
           "minimum": 0,
-          "markdownDescription": "Tests (and all tests of a method, on its header) and lines of a Run with Coverage taking at least this long show `slow: \u00e2\u20ac\u00a6` after the line and get the `slow` tag (filter the Testing view with `@strict.scrunch:slow`). Most types run all their tests in under 1 ms. **SCrunch: Show Slowest Tests** lists the slowest ones."
+          "markdownDescription": "Tests (and all tests of a method, on its header) and lines of a Run with Coverage taking at least this long show `slow: …` after the line and get the `slow` tag (filter the Testing view with `@strict.scrunch:slow`). Most types run all their tests in under 1 ms. **SCrunch: Show Slowest Tests** lists the slowest ones."
         },
         "strict.root": {
           "type": "string",
@@ -546,6 +546,8 @@
     "eslint": "^10.0.1",
     "glob": "^13.0.6",
     "mocha": "^11.7.5",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
   }
 }

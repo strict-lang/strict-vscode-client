@@ -110,3 +110,4 @@ strict/
 /out
 /.claude
 *.patch
+obj/
