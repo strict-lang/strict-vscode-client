@@ -273,4 +273,16 @@ suite('navigation', () => {
 		assert.deepStrictEqual(uses(4, 6, 6), ['Marker:6:5', 'Marker:7:29']);
 		assert.deepStrictEqual(uses(3, 3, 18), ['Spot:3:17', 'Spot:5:23', 'Spot:4:21']);
 	});
+
+	test('references looked up file by file, so typing goes on meanwhile, are the same as all at once', () => {
+		const targets = [targetAt(place[3], placeTypes, 5, 1)!, targetAt(place[4], placeTypes, 1, 5)!, targetAt(place[3], placeTypes, 3, 18)!];
+		assert.deepStrictEqual(targets.map((found) => [found.name, found.isType === true, found.method?.name]),
+			[['Spot', true, undefined], ['size', false, undefined], ['down', false, 'Moved']]);
+		for (const found of targets) {
+			const all = references(found, place, placeTypes);
+			assert.ok(all.length > 2);
+			const key = (hits: typeof all) => hits.map((hit) => `${hit.file}:${hit.line}:${hit.character}`).sort();
+			assert.deepStrictEqual(key(place.flatMap((part) => references(found, place, placeTypes, [part]))), key(all));
+		}
+	});
 });
