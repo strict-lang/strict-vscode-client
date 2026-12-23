@@ -2,6 +2,24 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
 
+/** Tells real changes from repeated reports: VS Code tells a save itself, half a second later its file watcher does so twice. */
+export class ChangedFiles {
+	private readonly states = new Map<string, string>();
+
+	/** Whether file differs from the last time it was asked for here. */
+	public isChanged(file: string): boolean {
+		const stat = fs.statSync(file, { throwIfNoEntry: false });
+		const state = `${stat?.mtimeMs}:${stat?.size}`;
+		const isSame = this.states.get(file) === state;
+		this.states.set(file, state);
+		return !isSame;
+	}
+
+	public forget(file: string): void {
+		this.states.delete(file);
+	}
+}
+
 /** The bytecode cache Strict writes for a source file: obj/Name.strictbinary next to it. */
 export function strictBinaryPath(file: string): string {
 	return path.join(path.dirname(file), 'obj', path.basename(file).replace(/\.strict$/, '.strictbinary'));

@@ -32,6 +32,7 @@ import * as path from 'path';
 import { afterTyping, DecorationController, slowTestMilliseconds } from './decorations';
 import { gitIgnored, LineCount, LineValue, Problem } from './nativeCompiler';
 import { isIgnoredBy, normalizeFsPath } from './paths';
+import { ChangedFiles } from './scrunchCache';
 import { discoverStrictTests, DiscoveredMethod, typeNameFromPath } from './scrunchDiscover';
 import {
 	enrichNotification,
@@ -82,6 +83,7 @@ export class ScrunchController implements Disposable {
 	private readonly watchers: FileSystemWatcher[] = [];
 	private readonly results = new Map<string, Map<number, TestRunnerNotification>>();
 	private readonly methods = new Map<string, DiscoveredMethod[]>();
+	private readonly changedFiles = new ChangedFiles();
 	private publishTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Fingerprints of the results each file was last published with, only changed files are published again. */
 	private readonly published = new Map<string, string>();
@@ -124,6 +126,11 @@ export class ScrunchController implements Disposable {
 			watcher.onDidChange((uri) => void this.onDiskChange(uri));
 			watcher.onDidDelete((uri) => this.onDiskDelete(uri));
 		}
+		this.disposables.push(workspace.onDidSaveTextDocument((document) => {
+			if (document.languageId === 'strict' && workspace.getWorkspaceFolder(document.uri)) {
+				void this.onDiskChange(document.uri);
+			}
+		}));
 		this.disposables.push(workspace.onDidChangeTextDocument((event) => {
 			const fileItem = event.document.languageId === 'strict' && event.document.isDirty
 				? this.findFileItem(event.document.uri) : undefined;
@@ -392,6 +399,9 @@ export class ScrunchController implements Disposable {
 	// Concurrent new files share one git ignore check and may miss folders ignored after it starts.
 	/** Tests a changed file, asks git again for a new one, it can be in a folder ignored since (a worktree, new artifacts). */
 	private async onDiskChange(uri: Uri): Promise<void> {
+		if (!this.changedFiles.isChanged(uri.fsPath)) {
+			return;
+		}
 		const folder = workspace.getWorkspaceFolder(uri);
 		if (folder && !this.methods.has(keyOf(uri)) && !this.isIgnored(uri)) {
 			this.ignored.set(folder.uri.toString(), await gitIgnored(folder.uri.fsPath));
@@ -405,6 +415,7 @@ export class ScrunchController implements Disposable {
 	}
 
 	private onDiskDelete(uri: Uri): void {
+		this.changedFiles.forget(uri.fsPath);
 		this.removeFile(uri);
 		this.tester.deleted(uri.fsPath);
 	}

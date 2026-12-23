@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { parseType, typeNamed } from '../../strictIndex';
-import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath, usesSource } from '../../scrunchCache';
+import { cachedInputs, ChangedFiles, failedInputs, isStrictBinaryPath, strictBinaryPath, usesSource } from '../../scrunchCache';
 import { discoverStrictTests, isRunnableHeader, typeNameFromPath } from '../../scrunchDiscover';
 import {
 	enrichNotification,
@@ -462,6 +462,19 @@ suite('scrunch cache', () => {
 });
 
 suite('persistent test inputs', () => {
+	test('a save and the later reports of the file watcher are one change', () => {
+		const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-changed-'));
+		try {
+			const file = path.join(folder, 'Game.strict'), files = new ChangedFiles();
+			fs.writeFileSync(file, 'has number');
+			assert.deepStrictEqual([files.isChanged(file), files.isChanged(file), files.isChanged(file)], [true, false, false]);
+			fs.writeFileSync(file, 'has number\nhas text');
+			assert.deepStrictEqual([files.isChanged(file), files.isChanged(file)], [true, false]);
+			files.forget(file);
+			assert.strictEqual(files.isChanged(file), true);
+		} finally { fs.rmSync(folder, { recursive: true, force: true }); }
+	});
+
 	test('native cache survives reopening and invalidates on dependency edits, deletion and corruption', async () => {
 		const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-cache-'));
 		try {

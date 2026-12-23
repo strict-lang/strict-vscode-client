@@ -45,8 +45,8 @@ async function install(): Promise<void> {
 	fs.rmSync(archive);
 }
 
-/** Opens folder with this extension, keeping settings and state in data, and runs tests (a file in out) in it when given. */
-export async function openEditor(folder: string, data: string, tests?: string): Promise<Editor> {
+/** Opens folder with this extension, keeping state in data, and runs tests (a file in out) in it when given. */
+export async function openEditor(folder: string, data: string, tests?: string, moreSettings = {}): Promise<Editor> {
 	await install();
 	const browser = browsers.find((file) => file && fs.existsSync(file));
 	if (!browser) {
@@ -54,7 +54,7 @@ export async function openEditor(folder: string, data: string, tests?: string): 
 	}
 	const machine = path.join(data, 'data', 'Machine');
 	fs.mkdirSync(machine, { recursive: true });
-	fs.writeFileSync(path.join(machine, 'settings.json'), settings);
+	fs.writeFileSync(path.join(machine, 'settings.json'), JSON.stringify({ ...JSON.parse(settings), ...moreSettings }));
 	const children: ChildProcess[] = [];
 	const start = (file: string, args: string[], ready: RegExp) => new Promise<string>((resolve, reject) => {
 		const child = startProcess(file, args, process.cwd());
@@ -87,6 +87,7 @@ export async function openEditor(folder: string, data: string, tests?: string): 
 				'--disable-workspace-trust', '--enable-smoke-test-driver', '--telemetry-level', 'off', '--server-data-dir', path.resolve(data),
 				'--reconnection-grace-time', '2'], /available at http:\/\/[^:]+:(\d+)/),
 			start(browser, ['--headless=new', '--mute-audio', '--no-first-run', '--disable-gpu', '--window-size=1600,1200',
+				'--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
 				`--user-data-dir=${path.resolve(data, 'browser')}`, '--remote-debugging-port=0', 'about:blank'],
 			/DevTools listening on ws:\/\/[^:]+:(\d+)/)]);
 		return await connect(folder, port, tools, tests, { pid: children[0].pid!, kill });
@@ -138,7 +139,8 @@ async function connect(folder: string, port: string, tools: string, tests: strin
 			(await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value,
 		// Leaving the page first lets the extension host end like after closing the window.
 		close: async () => {
-			await send('Page.navigate', { url: 'about:blank' });
+			// An unsaved file asks before leaving, nobody answers that here.
+			await Promise.race([send('Page.navigate', { url: 'about:blank' }), delay(1000)]);
 			await delay(500);
 			socket.close();
 			processes.kill();

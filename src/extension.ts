@@ -451,7 +451,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			const abort = new AbortController();
 			this.aborts.get(entry)?.abort();
 			this.aborts.set(entry, abort);
-			void (entry.endsWith('.strict') ? this.test(root, entry, abort.signal) : this.check(root, entry)).finally(() => {
+			void (entry.endsWith('.strict') ? this.test(root, entry, abort.signal) : this.check(root, entry, abort.signal)).finally(() => {
 				if (this.aborts.get(entry) === abort) {
 					this.aborts.delete(entry);
 				}
@@ -583,9 +583,12 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		}
 	}
 
-	private async check(root: string, folder: string): Promise<void> {
+	private async check(root: string, folder: string, signal: AbortSignal): Promise<void> {
 		const project = projectOf(folder);
-		const result = await runStrict(root, ['check', strictPath(project, folder)], { cwd: project });
+		const result = await runStrict(root, ['check', strictPath(project, folder)], { cwd: project, signal });
+		if (signal.aborted) {
+			return;
+		}
 		if (!/^Validation issues: \d+$/m.test(result.output)) {
 			output.appendLine(`Checking ${folder} failed with exit code ${result.exitCode}\n${result.output}`);
 			return;
