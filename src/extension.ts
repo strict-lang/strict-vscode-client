@@ -28,9 +28,10 @@ const builds = new Map<vscode.TaskExecution, () => void>();
 /** Pauses SCrunch until the returned function is called. */
 let holdTests: () => () => void;
 
-/** Returns the failed tests shown in the editor and Testing view and whether tests wait for a build, for the tests running in
- * VS Code. */
-export function activate(context: vscode.ExtensionContext): { failedTests: () => Problem[]; isHeld: () => boolean } {
+/** Returns the failed tests shown in the editor and Testing view, whether tests wait for a build and when the language features
+ * work, for the tests running in VS Code. */
+export function activate(context: vscode.ExtensionContext):
+	{ failedTests: () => Problem[]; isHeld: () => boolean; ready: Promise<void> } {
 	output = vscode.window.createOutputChannel('Strict');
 	extensionPath = context.extensionPath;
 	const decorations = new DecorationController(context.extensionPath);
@@ -42,8 +43,9 @@ export function activate(context: vscode.ExtensionContext): { failedTests: () =>
 		output.appendLine(notFound);
 		void vscode.window.showWarningMessage(notFound);
 	}
+	const language = new StrictLanguage(strictRoot, projectOf);
 	context.subscriptions.push(output, tester, scrunch, new DiagnosticHighlighter(), registerCodeActionProvider(),
-		new StrictLanguage(strictRoot, projectOf),
+		language,
 		vscode.window.registerFileDecorationProvider({
 			provideFileDecoration: (uri) => isStrictBinaryPath(uri.fsPath)
 				? { color: new vscode.ThemeColor('gitDecoration.ignoredResourceForeground'), tooltip: 'Cached compiled bytecode' }
@@ -99,7 +101,7 @@ export function activate(context: vscode.ExtensionContext): { failedTests: () =>
 		registerRunLenses(),
 		registerLanguageStatus(strictRoot, () => strictRoots(...rootSearch()), (line) => output.appendLine(line))
 	);
-	return { failedTests: () => scrunch.failedTests(), isHeld: () => tester.isHeld() };
+	return { failedTests: () => scrunch.failedTests(), isHeld: () => tester.isHeld(), ready: language.ready };
 }
 
 function strictRoot(): string | undefined {

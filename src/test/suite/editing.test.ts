@@ -15,7 +15,9 @@ suite('editing with the installed strict', function () {
 		fs.mkdirSync(folder, { recursive: true });
 		fs.writeFileSync(path.join(folder, 'Adder.strict'), adder);
 		fs.writeFileSync(path.join(folder, 'Greeting.strict'), 'Run\n\tlogger.Log("Hi")\n');
-		({ failedTests, isHeld } = await vscode.extensions.getExtension('strict-lang.strict-language')!.activate());
+		const extension = await vscode.extensions.getExtension('strict-lang.strict-language')!.activate();
+		({ failedTests, isHeld } = extension);
+		await extension.ready;
 	});
 
 	const open = async (name: string) => {

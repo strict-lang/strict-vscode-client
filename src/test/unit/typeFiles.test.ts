@@ -28,12 +28,35 @@ suite('type files', () => {
 		assert.strictEqual(files.types()[1], second);
 	});
 
-	test('a file that came or went is found by scanning', () => {
+	test('load reads without blocking, a file changed meanwhile is read again', async () => {
+		const first = write('First.strict', 'has number\n');
+		const files = new TypeFiles(() => [folder]);
+		const read = fs.readFileSync;
+		const readFolder = fs.readdirSync;
+		const blocked: unknown[] = [];
+		const real = require('fs');
+		real.readFileSync = (...args: Parameters<typeof read>) => { blocked.push(args[0]); return read(...args); };
+		real.readdirSync = (...args: Parameters<typeof readFolder>) => { blocked.push(args[0]); return readFolder(...args); };
+		try {
+			const loading = files.load();
+			write('First.strict', 'has number\nhas other Text\n');
+			fs.utimesSync(first, new Date(), new Date(Date.now() + 2000));
+			files.changed(first);
+			await loading;
+			assert.deepStrictEqual(names(files), ['First number other']);
+			assert.deepStrictEqual(blocked, []);
+		} finally {
+			Object.assign(real, { readFileSync: read, readdirSync: readFolder });
+		}
+	});
+
+	test('a file that came or went is updated alone, one in obj is not listed', () => {
 		const first = write('First.strict', 'has number\n');
 		const files = new TypeFiles(() => [folder]);
 		assert.deepStrictEqual(names(files), ['First number']);
-		write('Second.strict', 'has text\n');
-		files.reset();
+		files.changed(write('Second.strict', 'has text\n'));
+		fs.mkdirSync(path.join(folder, 'obj'));
+		files.changed(write(path.join('obj', 'Third.strict'), 'has text\n'));
 		assert.deepStrictEqual(names(files), ['First number', 'Second text']);
 		fs.unlinkSync(first);
 		files.changed(first);

@@ -1,12 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { normalizeFsPath } from './paths';
-import { parseType, strictFiles, strictFilesAsync, StrictType } from './strictIndex';
+import { isSkipped, parseType, strictFiles, strictFilesAsync, StrictType } from './strictIndex';
 
 const rescanMs = 30000;
+const filesAtOnce = 50;
 
-/** The parsed types of all .strict files in folders. The first call and one after a file came or went scans them, a changed file is
- * only read again itself. Folders nobody watches (the Strict folder) are scanned in the background when the last scan is old. */
+/** The parsed types of all .strict files in folders. load scans them without blocking the editor (seconds after a restart of the
+ * computer), a file that changed, came or went is updated alone. Folders nobody watches (the Strict folder) are scanned in the
+ * background again when the last scan is old. */
 export class TypeFiles {
 	private readonly parsed = new Map<string, { modified: number; type: StrictType }>();
 	private all: StrictType[] | undefined;
@@ -26,19 +28,24 @@ export class TypeFiles {
 		return this.all!;
 	}
 
-	/** A .strict file came or went. */
-	public reset(): void {
-		this.all = undefined;
+	/** Scans in the background, the types known until then stay. */
+	public load(): Promise<void> {
+		this.scanned = Date.now();
+		return this.rescan();
 	}
 
+	/** file changed, came or went. */
 	public changed(file: string): void {
-		const index = this.all?.findIndex((type) => normalizeFsPath(type.file) === normalizeFsPath(file)) ?? -1;
-		const type = index < 0 ? undefined : this.parse(this.all![index].file, modifiedAt(file));
-		if (!type) {
-			this.reset();
-		} else if (type !== this.all![index]) {
-			this.revision++;
-			this.all = this.all!.map((other, position) => position === index ? type : other);
+		this.revision++;
+		if (!this.all || !this.isListed(file)) {
+			return;
+		}
+		const key = normalizeFsPath(file);
+		const known = this.all.find((type) => normalizeFsPath(type.file) === key);
+		const type = this.parse(known?.file ?? file, modifiedAt(file));
+		if (type !== known) {
+			const others = this.all.flatMap((other) => other !== known ? [other] : type ? [type] : []);
+			this.all = known || !type ? others : [...others, type];
 		}
 	}
 
@@ -48,18 +55,31 @@ export class TypeFiles {
 		this.scanned = Date.now();
 	}
 
-	/** Shows new types only when something changed and nothing else did meanwhile, other callers cache by the array. */
+	/** Whether a scan finds file: it is in one of the folders, in no skipped one like obj. */
+	private isListed(file: string): boolean {
+		return this.folders().some((folder) => {
+			const inside = path.relative(folder, file).split(path.sep);
+			return inside[0] !== '..' && !path.isAbsolute(inside[0]) && !inside.slice(0, -1).some(isSkipped);
+		});
+	}
+
+	/** Shows new types only when something changed, other callers cache by the array, and scans again when a file changed meanwhile. */
 	private async rescan(): Promise<void> {
 		const revision = this.revision;
 		const files = this.unique((await Promise.all(this.folders().map(strictFilesAsync))).flat());
 		const types: StrictType[] = [];
-		for (let start = 0; start < files.length; start += 100) {
-			const next = files.slice(start, start + 100);
-			const modified = await Promise.all(next.map((file) => fs.promises.stat(file).then((stat) => stat.mtimeMs, () => undefined)));
-			types.push(...next.flatMap((file, index) => this.parse(file, modified[index]) ?? []));
+		for (let start = 0; start < files.length; start += filesAtOnce) {
+			types.push(...(await Promise.all(files.slice(start, start + filesAtOnce).map(async (file) => {
+				const modified = await fs.promises.stat(file).then((stat) => stat.mtimeMs, () => undefined);
+				const isKnown = modified === undefined || this.parsed.get(file)?.modified === modified;
+				const text = isKnown ? undefined : await fs.promises.readFile(file, 'utf8').catch(() => undefined);
+				return this.parse(file, modified, text) ?? [];
+			}))).flat());
 		}
-		const all = this.all;
-		if (all && revision === this.revision && (types.length !== all.length || types.some((type, index) => type !== all[index]))) {
+		if (revision !== this.revision) {
+			return this.rescan();
+		}
+		if (types.length !== this.all?.length || types.some((type, index) => type !== this.all![index])) {
 			this.show(types);
 		}
 	}
@@ -68,7 +88,7 @@ export class TypeFiles {
 		return [...new Map(files.map((file) => [normalizeFsPath(file), file])).values()];
 	}
 
-	private parse(file: string, modified: number | undefined): StrictType | undefined {
+	private parse(file: string, modified: number | undefined, text?: string): StrictType | undefined {
 		if (modified === undefined) {
 			return undefined;
 		}
@@ -77,7 +97,7 @@ export class TypeFiles {
 			return cached.type;
 		}
 		try {
-			const type = parseType(file, fs.readFileSync(file, 'utf8'));
+			const type = parseType(file, text ?? fs.readFileSync(file, 'utf8'));
 			this.parsed.set(file, { modified, type });
 			return type;
 		} catch {

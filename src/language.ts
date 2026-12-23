@@ -28,6 +28,9 @@ type Found = { entries: Entry[]; type?: StrictType; line?: number; text?: string
 export class StrictLanguage implements vscode.Disposable {
 	private readonly runs = new Map<string, SharedRun>();
 	private readonly disposables: vscode.Disposable[];
+	private isDisposed = false;
+	/** Every language feature works, VS Code asks them for the open files then. */
+	public readonly ready: Promise<void>;
 	private readonly files = new TypeFiles(() => {
 		const root = this.root();
 		return [...new Set([...workspacePaths(), ...(root ? [root] : [])].map(path.normalize))];
@@ -35,10 +38,23 @@ export class StrictLanguage implements vscode.Disposable {
 
 	constructor(public readonly root: () => string | undefined, private readonly project: (file: string) => string) {
 		const watcher = vscode.workspace.createFileSystemWatcher('**/*.strict');
-		const reset = () => this.files.reset();
-		this.disposables = [watcher, watcher.onDidCreate(reset), watcher.onDidDelete(reset),
-			watcher.onDidChange((uri) => this.files.changed(uri.fsPath)),
-			vscode.workspace.onDidChangeConfiguration((event) => { if (event.affectsConfiguration('strict.root')) { reset(); } }),
+		const changed = (uri: vscode.Uri) => this.files.changed(uri.fsPath);
+		this.disposables = [watcher, watcher.onDidCreate(changed), watcher.onDidDelete(changed), watcher.onDidChange(changed),
+			vscode.workspace.onDidChangeConfiguration((event) => {
+				if (event.affectsConfiguration('strict.root')) {
+					void this.files.load();
+				}
+			})
+		];
+		this.ready = this.files.load().then(() => {
+			if (!this.isDisposed) {
+				this.disposables.push(...this.providers());
+			}
+		});
+	}
+
+	private providers(): vscode.Disposable[] {
+		return [
 			vscode.languages.registerCompletionItemProvider(strictDocumentSelector, { provideCompletionItems: (document, position,
 				_token, context) => this.complete(document, position, context.triggerCharacter),
 			resolveCompletionItem: (completion) => {
@@ -56,15 +72,16 @@ export class StrictLanguage implements vscode.Disposable {
 			vscode.languages.registerWorkspaceSymbolProvider({ provideWorkspaceSymbols: (query) => this.workspaceSymbols(query) }),
 			vscode.languages.registerInlineCompletionItemProvider(strictDocumentSelector,
 				{ provideInlineCompletionItems: (document, position, _context, token) => this.suggest(document, position, token) }),
-			new Evaluator(root, project, (document, line) => this.scope(document, line)),
+			new Evaluator(this.root, this.project, (document, line) => this.scope(document, line)),
 			...registerNavigation(this),
 			...registerInsight((document) => this.types(document), this.root),
 			registerTypeFixes((document) => this.types(document)),
-			...registerRefactorings(root, project, (document, line) => this.scope(document, line))
+			...registerRefactorings(this.root, this.project, (document, line) => this.scope(document, line))
 		];
 	}
 
 	public dispose(): void {
+		this.isDisposed = true;
 		this.disposables.forEach((disposable) => disposable.dispose());
 	}
 

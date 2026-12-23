@@ -632,6 +632,6 @@ export async function strictFilesAsync(folder: string): Promise<string[]> {
 		: entry.name.endsWith('.strict') ? [path.join(folder, entry.name)] : []))).flat();
 }
 
-function isSkipped(folderName: string): boolean {
+export function isSkipped(folderName: string): boolean {
 	return folderName.startsWith('.') || skippedFolders.has(folderName);
 }
