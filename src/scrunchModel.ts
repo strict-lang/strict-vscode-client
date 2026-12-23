@@ -1,3 +1,4 @@
+import * as path from 'path';
 import { LineCount, LineValue } from './nativeCompiler';
 import { DiscoveredMethod, DiscoveredTest, isNativeHeader, isSlowHeader } from './scrunchDiscover';
 import { formatDuration, parseDiscrepancy, parseStackFrames, TestRunnerNotification } from './testResults';
@@ -25,6 +26,12 @@ export type LineCoverageMark = {
 
 export function methodsWithTests(methods: DiscoveredMethod[]): DiscoveredMethod[] {
 	return methods.filter((method) => method.tests.length > 0);
+}
+
+/** Ids of the items in the Testing view for the method header of file, each unique only inside its parent: VS Code joins them and
+ * keeps the joined id of every test for each result until it closes, 1 MB per result with the whole path in each. */
+export function testIds(file: string, header: string): { package: string; file: string; method: string } {
+	return { package: path.dirname(file), file: path.basename(file), method: `#${header}` };
 }
 
 /** Files changed since the last test result. VS Code looks through every test of every result it keeps to mark the tests of a file

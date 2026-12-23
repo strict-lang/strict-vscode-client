@@ -48,6 +48,7 @@ import {
 	shouldExecuteManual,
 	manualResults,
 	slowestTests,
+	testIds,
 	TimingHistory,
 	visibleMethods
 } from './scrunchModel';
@@ -281,7 +282,7 @@ export class ScrunchController implements Disposable {
 			void this.memento.update(timingsKey, this.timings);
 		}, 30000);
 		byLine.set(line, { ...timed, lineNumber: line, uri: uri.toString() });
-		if (!this.findFileItem(uri)?.children.get(methodId(uri, method.header))) {
+		if (!this.findFileItem(uri)?.children.get(idsOf(uri, method.header).method)) {
 			this.ensureMethodItem(uri, method);
 		}
 		if (this.userRunDepth === 0) {
@@ -460,8 +461,8 @@ export class ScrunchController implements Disposable {
 	private removeFile(uri: Uri): void {
 		this.results.delete(keyOf(uri));
 		this.methods.delete(keyOf(uri));
-		const packageItem = this.controller.items.get(packageId(uri));
-		packageItem?.children.delete(fileId(uri));
+		const packageItem = this.controller.items.get(idsOf(uri).package);
+		packageItem?.children.delete(idsOf(uri).file);
 		if (packageItem?.children.size === 0) {
 			this.controller.items.delete(packageItem.id);
 		}
@@ -628,7 +629,7 @@ export class ScrunchController implements Disposable {
 	private ensureMethodItem(uri: Uri, method: DiscoveredMethod): TestItem {
 		const fileItem = this.ensureFileItem(uri);
 		const isOverloaded = this.methodsFor(uri).filter((other) => other.name === method.name).length > 1;
-		const methodItem = this.ensureChild(fileItem, methodId(uri, method.header), isOverloaded ? method.header : method.name, uri);
+		const methodItem = this.ensureChild(fileItem, idsOf(uri, method.header).method, isOverloaded ? method.header : method.name, uri);
 		methodItem.range = new Range(method.lineNumber, 0, method.lineNumber, 0);
 		methodItem.tags = isManualMethod(method) ? [this.manualTag] : [];
 		methodItem.children.replace([]);
@@ -636,21 +637,23 @@ export class ScrunchController implements Disposable {
 	}
 
 	private ensureFileItem(uri: Uri): TestItem {
-		let packageItem = this.controller.items.get(packageId(uri));
+		const ids = idsOf(uri);
+		let packageItem = this.controller.items.get(ids.package);
 		if (!packageItem) {
 			const folder = path.dirname(workspace.asRelativePath(uri, false));
-			packageItem = this.controller.createTestItem(packageId(uri), folder === '.'
+			packageItem = this.controller.createTestItem(ids.package, folder === '.'
 				? workspace.getWorkspaceFolder(uri)?.name ?? folder : folder);
 			this.controller.items.add(packageItem);
 		}
-		const fileItem = this.ensureChild(packageItem, fileId(uri), typeNameFromPath(uri.fsPath), uri);
+		const fileItem = this.ensureChild(packageItem, ids.file, typeNameFromPath(uri.fsPath), uri);
 		fileItem.sortText = fileItem.label;
 		fileItem.range = new Range(0, 0, 0, 0);
 		return fileItem;
 	}
 
 	private findFileItem(uri: Uri): TestItem | undefined {
-		return this.controller.items.get(packageId(uri))?.children.get(fileId(uri));
+		const ids = idsOf(uri);
+		return this.controller.items.get(ids.package)?.children.get(ids.file);
 	}
 
 	private dropUnknownMethods(uri: Uri, fileItem: TestItem): void {
@@ -744,8 +747,8 @@ export class ScrunchController implements Disposable {
 			return;
 		}
 		const included = request.include?.length === 1 ? request.include[0] : undefined;
-		const explicit = included !== undefined && (included.id === item.id ||
-			included.uri?.fsPath === uri.fsPath && !this.methodOfItem(included));
+		const explicit = included !== undefined && included.uri?.fsPath === uri.fsPath &&
+			(included.id === item.id || !this.methodOfItem(included));
 		if (!shouldExecuteManual(method, explicit)) {
 			run.skipped(item);
 			return;
@@ -914,23 +917,14 @@ function keyOf(uri: Uri): string {
 	return normalizeFsPath(uri.fsPath);
 }
 
-function fileId(uri: Uri): string {
-	return `file:${keyOf(uri)}`;
-}
-
-/** The folder of uri, the package holding its type in the Testing view. */
-function packageId(uri: Uri): string {
-	return `package:${path.dirname(keyOf(uri))}`;
-}
-
-function methodId(uri: Uri, header: string): string {
-	return `method:${keyOf(uri)}#${header}`;
+/** The ids of the package (the folder of uri), type and method holding header in the Testing view. */
+function idsOf(uri: Uri, header = ''): ReturnType<typeof testIds> {
+	return testIds(keyOf(uri), header);
 }
 
 /** The header of a method item, it tells overloads apart. */
 function methodKeyFromItem(item: TestItem): string {
-	const separator = item.id.lastIndexOf('#');
-	return separator >= 0 ? item.id.slice(separator + 1) : item.label;
+	return item.id.startsWith('#') ? item.id.slice(1) : item.label;
 }
 
 function methodOutput(summary: MethodSummary): MethodOutput {

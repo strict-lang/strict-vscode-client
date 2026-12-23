@@ -18,6 +18,7 @@ import {
 	methodsWithTests,
 	OutdatedFiles,
 	shouldExecuteManual,
+	testIds,
 	visibleMethods
 } from '../../scrunchModel';
 import {
@@ -520,5 +521,10 @@ suite('persistent test inputs', () => {
 		assert.deepStrictEqual([press('Game.strict', 20), press('Menu.strict', 5), press('Game.strict', 3)], [1, 1, 0]);
 		outdated.clear();
 		assert.strictEqual(press('Game.strict', 20), 1);
+	});
+
+	test('ids of tests hold their folder once, VS Code keeps them for each result', () => {
+		const ids = testIds(path.join('c:', 'code', 'games', 'renderer.strict'), 'Draw(scene) Number');
+		assert.deepStrictEqual(ids, { package: path.join('c:', 'code', 'games'), file: 'renderer.strict', method: '#Draw(scene) Number' });
 	});
 });
