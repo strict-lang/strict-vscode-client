@@ -206,6 +206,18 @@ suite('native compiler', () => {
 		assert.strictEqual((await runProcess(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], os.tmpdir(),
 			{ input: 'has number\n' })).output, 'has number\n'));
 
+	test('a process started at the lowest priority gives it to the ones it starts', async function () {
+		if (process.platform !== 'win32') {
+			this.skip();
+		}
+		const print = 'console.log(require("os").getPriority())';
+		const run = await runProcess(process.execPath, ['-e', `setTimeout(() => { ${print}; process.stdout.write(String(` +
+			`require("child_process").execFileSync(process.execPath, ["-e", ${JSON.stringify(print)}]))) }, 200)`], os.tmpdir(),
+		{ priority: os.constants.priority.PRIORITY_LOW });
+		assert.deepStrictEqual(run.output.split(/\s+/).filter(Boolean).map(Number), [os.constants.priority.PRIORITY_LOW,
+			os.constants.priority.PRIORITY_LOW], run.output);
+	});
+
 	test('runProcess stops the process when its signal aborts', async () => {
 		const abort = new AbortController();
 		setTimeout(() => abort.abort(), 50);
@@ -395,13 +407,14 @@ suite('native compiler', () => {
 		assert.strictEqual(located, 'Examples/Empty.strict:line 1: SourceIsEmpty: the file has no code, is it being written?');
 	});
 
-	test('focusedQueue starts the file in front of the user and the check of its folder first, only them while it is red', () => {
+	test('focusedQueue starts the file in front of the user and the check of its folder first, alone while it is tested', () => {
 		const queue = [path.join('C:', 'A'), path.join('C:', 'A', 'One.strict'), path.join('C:', 'B', 'Two.strict'), path.join('C:', 'B'),
 			path.join('C:', 'B', 'Three.strict')];
 		const focus = path.join('C:', 'B', 'Three.strict');
-		assert.deepStrictEqual(focusedQueue(queue, focus, true), [focus, path.join('C:', 'B')]);
-		assert.deepStrictEqual(focusedQueue(queue, focus, false), [focus, path.join('C:', 'B'), ...queue.slice(0, 3)]);
-		assert.deepStrictEqual(focusedQueue(queue, undefined, true), queue);
+		assert.deepStrictEqual(focusedQueue(queue, focus, 'testing'), [focus]);
+		assert.deepStrictEqual(focusedQueue(queue, focus, 'red'), [focus, path.join('C:', 'B')]);
+		assert.deepStrictEqual(focusedQueue(queue, focus, 'green'), [focus, path.join('C:', 'B'), ...queue.slice(0, 3)]);
+		assert.deepStrictEqual(focusedQueue(queue, undefined, 'green'), queue);
 	});
 
 	test('nextProblem is the first problem elsewhere: errors stopping tests, then failed tests, then check issues', () => {

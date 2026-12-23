@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import childProcess = require('child_process');
 import * as fs from 'fs';
 import os = require('os');
 import * as path from 'path';
@@ -117,6 +118,50 @@ suite('editing with the installed strict', function () {
 		} finally {
 			await settings.update('autoSave', undefined, vscode.ConfigurationTarget.Workspace, true);
 		}
+	});
+
+	test('types using a saved one are tested while its folder is still checked, the next save replaces that check', async () => {
+		const names = ['Slower', 'SlowerUser'];
+		fs.mkdirSync(path.join(folder, 'Slow'), { recursive: true });
+		const [used, user] = names.map((name) => path.join(folder, 'Slow', `${name}.strict`));
+		fs.writeFileSync(used, 'has number\nDoubled Number\n\tSlower(4).Doubled is 8\n\tnumber * 2\n');
+		fs.writeFileSync(user, 'has number\nUsed Number\n\tSlowerUser(4).Used is 9\n\tSlower(number).Doubled + 1\n');
+		await until('The test', () => names.every((name) => fs.existsSync(path.join(folder, 'Slow', 'obj', `${name}.strictbinary`))),
+			() => fs.readdirSync(path.join(folder, 'Slow')));
+		await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(used));
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		const spawn = childProcess.spawn;
+		const runs: string[] = [];
+		let checks = 0;
+		Object.assign(childProcess, { spawn: (file: string, args: string[], options: childProcess.SpawnOptions) => {
+			if (!/strict(\.exe)?$/.test(file)) {
+				return spawn(file, args, options);
+			}
+			runs.push(`${args[0]} ${path.basename(args[1])}`);
+			if (args[0] !== 'check') {
+				return spawn(file, args, options);
+			}
+			checks++;
+			const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { ...options,
+				env: { ...options.env, ELECTRON_RUN_AS_NODE: '1' } });
+			child.once('close', () => checks--);
+			return child;
+		} });
+		try {
+			fs.appendFileSync(used, 'Tripled Number\n\tSlower(4).Tripled is 12\n\tnumber * 3\n');
+			await until('The test of the user', () => runs.includes('test SlowerUser.strict'), () => runs);
+			assert.deepStrictEqual(runs.slice(0, 3).sort(), ['check Slow', 'test Slower.strict', 'test SlowerUser.strict']);
+			assert.strictEqual(runs[0], 'test Slower.strict');
+			fs.appendFileSync(used, 'Plain Number\n\tSlower(4).Plain is 4\n\tnumber\n');
+			await until('The next check', () => runs.filter((run) => run === 'check Slow').length === 2, () => runs);
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			assert.strictEqual(checks, 1);
+		} finally {
+			Object.assign(childProcess, { spawn });
+			fs.rmSync(user);
+			fs.rmSync(used);
+		}
+		await until('The end of the check', () => checks === 0, () => checks);
 	});
 
 	test('types using a deleted one of another folder fail', async () => {

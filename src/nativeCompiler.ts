@@ -9,7 +9,8 @@ import { rememberClient } from './strictServers';
 import { TestRunnerNotification } from './testResults';
 
 export type StrictRun = { exitCode: number; output: string; durationMs: number };
-export type RunOptions = { signal?: AbortSignal; timeoutMs?: number; cwd?: string; input?: string; env?: Record<string, string> };
+export type RunOptions = { signal?: AbortSignal; timeoutMs?: number; cwd?: string; input?: string; env?: Record<string, string>;
+	priority?: number };
 export type CheckIssue = { file: string; line: number; rule: string; target: string; isHint?: boolean };
 export type LineCount = { file: string; line: number; executions: number; ms: number; selfMs: number };
 /** How often a line ran in `strict test <file> <root> values` with what it calculated when that was the same on every hit
@@ -68,6 +69,13 @@ export function runValues(root: string, file: string, rootArgument: string, cwd:
 	return runStrict(root, ['test', file, rootArgument, 'values', 'unit'], { cwd, timeoutMs: 20000, env: { STRICT_SERVER: '0' } });
 }
 
+/** Checks folder at the lowest priority, that of the programs it starts too: a large folder takes half a minute on many cores.
+ * Without a strict server, which would keep its own priority and go on after the check is stopped. */
+export function runCheck(root: string, folder: string, cwd: string, signal: AbortSignal): Promise<StrictRun> {
+	return runStrict(root, ['check', folder], { cwd, signal, env: { STRICT_SERVER: '0' }, priority: os.constants.priority.PRIORITY_LOW,
+		timeoutMs: 600000 });
+}
+
 const ignoring = new Map<string, Promise<Set<string>>>();
 
 /** Untracked files and folders git ignores in folder, normalized for isIgnoredBy, else in the repositories directly in it, never
@@ -95,7 +103,7 @@ async function listIgnored(folder: string): Promise<Set<string>> {
 export function runProcess(file: string, args: string[], cwd: string, options: RunOptions = {}): Promise<StrictRun> {
 	const started = performance.now();
 	return new Promise((resolve) => {
-		const child = startProcess(file, args, cwd, options.env);
+		const child = startProcess(file, args, cwd, options.env, options.priority);
 		let stdout = '';
 		let stderr = '';
 		let failure = '';
@@ -134,7 +142,8 @@ export function stopProcesses(): void {
 
 /** file started in cwd below normal priority (many tests at once must not slow VS Code) as the leader of the processes it
  * starts (elsewhere than Windows), for stopProcess. */
-export function startProcess(file: string, args: string[], cwd: string, env?: Record<string, string>): ChildProcess {
+export function startProcess(file: string, args: string[], cwd: string, env?: Record<string, string>,
+	priority = os.constants.priority.PRIORITY_BELOW_NORMAL): ChildProcess {
 	const started = Date.now();
 	const child = spawn(file, args, { cwd, env: { ...process.env, ...env }, windowsHide: true, detached: process.platform !== 'win32' });
 	try {
@@ -145,7 +154,7 @@ export function startProcess(file: string, args: string[], cwd: string, env?: Re
 				running.delete(child);
 				ended?.();
 			});
-			os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+			os.setPriority(child.pid, priority);
 		}
 	} catch {
 		// it already ended, the close event reports that
@@ -218,16 +227,16 @@ export function nextProblem(problems: Problem[], focus: string | undefined): Pro
 		first.line - second.line)[0];
 }
 
-/** Entries of queue (files to test, folders to check) in the order they may start: focus, the file in front of the user, and the
- * check of its folder first, only them while focus is red (untested or with problems), so its results come first and alone. */
-export function focusedQueue(queue: string[], focus: string | undefined, isRed: boolean): string[] {
+/** Entries of queue (files to test, folders to check) in the order they may start: focus, the file in front of the user, alone
+ * while it is tested, then the check of its folder, the others beside it unless focus is red (it has problems). */
+export function focusedQueue(queue: string[], focus: string | undefined, state: 'testing' | 'red' | 'green'): string[] {
 	if (!focus) {
 		return queue;
 	}
 	const own = [focus, path.dirname(focus)].map((entry) => queue.filter((other) => other.length === entry.length &&
 		normalizeFsPath(other) === normalizeFsPath(entry)));
 	const first = own.flat();
-	return isRed ? first : [...first, ...queue.filter((entry) => !first.includes(entry))];
+	return state === 'testing' ? own[0] : state === 'red' ? first : [...first, ...queue.filter((entry) => !first.includes(entry))];
 }
 
 /** One result per test line Strict printed (a slow test printed as passed and then as failed for taking too long failed).

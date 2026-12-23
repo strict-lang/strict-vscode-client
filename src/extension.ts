@@ -12,7 +12,7 @@ import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
 	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
-	memoryNow, nextProblem, Problem, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
+	memoryNow, nextProblem, Problem, runCheck, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
 	withoutLocation
 } from './nativeCompiler';
 import {
@@ -278,6 +278,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	/** Files whose values were asked for since their last test. */
 	private readonly valued = new Set<string>();
 	private running = 0;
+	/** The folder `strict check` runs for, one at a time beside the tests. */
+	private checking: string | undefined;
 	private memoryTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly refreshStatus = atMostEvery(statusMs, () => void vscode.commands.executeCommand(refreshStatusCommand));
 	private readonly showNextSoon = atMostEvery(statusMs, () => this.showNext(this.focus()));
@@ -499,6 +501,9 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		for (const entry of [...entries, ...waiting]) {
 			this.queue.add(entry);
 		}
+		if (this.checking && entries.includes(this.checking)) {
+			this.aborts.get(this.checking)?.abort();
+		}
 		this.next();
 	}
 
@@ -514,10 +519,10 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		return focus;
 	}
 
-	/** Whether focus is still tested or checked, failed or has check issues. */
-	private isRed(focus: string): boolean {
-		return [focus, path.dirname(focus)].some((entry) => this.queue.has(entry) || this.aborts.has(entry)) ||
-			this.outcomes.get(focus) === false || this.checks.get(vscode.Uri.file(focus))?.some(isError) === true;
+	/** Whether focus is still tested, failed or has check issues. */
+	private stateOf(focus: string | undefined): 'testing' | 'red' | 'green' {
+		return !focus ? 'green' : this.queue.has(focus) || this.aborts.has(focus) ? 'testing' :
+			this.outcomes.get(focus) === false || this.checks.get(vscode.Uri.file(focus))?.some(isError) ? 'red' : 'green';
 	}
 
 	private next(): void {
@@ -531,27 +536,39 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			this.queue.add(focus);
 		}
 		const requested = this.waiting.size > 0 ? [...this.queue].filter((entry) => this.waiting.has(entry)) : [];
-		for (const entry of new Set([...focusedQueue([...this.queue], focus, focus !== undefined && this.isRed(focus)), ...requested])) {
-			if (!root || this.holds || this.running >= slots) {
+		for (const entry of new Set([...focusedQueue([...this.queue], focus, this.stateOf(focus)), ...requested])) {
+			const isCheck = !entry.endsWith('.strict');
+			if (!root || this.holds || slots === 0 || this.running >= slots && this.checking) {
 				break;
 			}
+			if (isCheck ? this.checking : this.running >= slots) {
+				continue;
+			}
 			this.queue.delete(entry);
-			this.running++;
+			if (isCheck) {
+				this.checking = entry;
+			} else {
+				this.running++;
+			}
 			const waiters = this.waiting.get(entry) ?? [];
 			this.waiting.delete(entry);
 			const abort = new AbortController();
 			this.aborts.get(entry)?.abort();
 			this.aborts.set(entry, abort);
-			void (entry.endsWith('.strict') ? this.test(root, entry, abort.signal) : this.check(root, entry, abort.signal)).finally(() => {
+			void (isCheck ? this.check(root, entry, abort.signal) : this.test(root, entry, abort.signal)).finally(() => {
 				if (this.aborts.get(entry) === abort) {
 					this.aborts.delete(entry);
 				}
 				waiters.forEach((resolve) => resolve());
-				this.running--;
+				if (isCheck) {
+					this.checking = undefined;
+				} else {
+					this.running--;
+				}
 				this.next();
 			});
 		}
-		if (slots === 0 && this.running === 0 && this.queue.size > 0 && root && !this.holds) {
+		if (slots === 0 && this.running === 0 && !this.checking && this.queue.size > 0 && root && !this.holds) {
 			this.memoryTimer = setTimeout(() => this.next(), memoryRetryMs);
 			this.nextStatus.text = '$(watch) Tests wait for memory';
 			this.nextStatus.tooltip = `${(os.freemem() / 2 ** 30).toFixed(1)} GB are free, tests start again when more is.`;
@@ -567,7 +584,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		if (this.memoryTimer) {
 			return;
 		}
-		if (this.running > 0 || this.queue.size > 0 || focus && this.isRed(focus)) {
+		if (this.running > 0 || this.checking || this.queue.size > 0 || this.stateOf(focus) !== 'green') {
 			this.nextStatus.hide();
 			return;
 		}
@@ -698,7 +715,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 
 	private async check(root: string, folder: string, signal: AbortSignal): Promise<void> {
 		const project = projectOf(folder);
-		const result = await runStrict(root, ['check', strictPath(project, folder)], { cwd: project, signal });
+		const result = await runCheck(root, strictPath(project, folder), project, signal);
 		if (signal.aborted) {
 			return;
 		}

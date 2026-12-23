@@ -84,6 +84,9 @@ suite('type files', () => {
 		assert.strictEqual(files.types(), types);
 		write('Second.strict', 'has text\n');
 		await later(62);
+		for (const end = Date.now() + 5000; names(files).length < 2 && Date.now() < end;) {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
 		assert.deepStrictEqual(names(files), ['First number', 'Second text']);
 	});
 
