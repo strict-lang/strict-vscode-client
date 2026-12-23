@@ -65,8 +65,8 @@ export function runStrict(root: string, args: string[], options: RunOptions = {}
 
 /** Traces the values of file for up to 20 s without a strict server: it is as fast, stopping it really stops it, and strict
  * starts tracing in a process that is gone afterwards, so stopOwnServers would not know its server. */
-export function runValues(root: string, file: string, rootArgument: string, cwd: string): Promise<StrictRun> {
-	return runStrict(root, ['test', file, rootArgument, 'values', 'unit'], { cwd, timeoutMs: 20000, env: { STRICT_SERVER: '0' } });
+export function runValues(root: string, file: string, rootArgument: string, cwd: string, signal?: AbortSignal): Promise<StrictRun> {
+	return runStrict(root, ['test', file, rootArgument, 'values', 'unit'], { cwd, signal, timeoutMs: 20000, env: { STRICT_SERVER: '0' } });
 }
 
 /** Checks folder at the lowest priority, that of the programs it starts too: a large folder takes half a minute on many cores.

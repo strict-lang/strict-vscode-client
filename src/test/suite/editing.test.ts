@@ -237,6 +237,39 @@ suite('editing with the installed strict', function () {
 		}
 	});
 
+	test('values of the file in front come after each save, a new trace ends the older one', async () => {
+		const file = path.join(folder, 'Saved.strict');
+		const source = 'has number\nDoubled Number\n\tSaved(4).Doubled is 8\n\tnumber * 2\n';
+		const spawn = childProcess.spawn;
+		let traces = 0;
+		let open = 0;
+		Object.assign(childProcess, { spawn: (program: string, args: string[], options: childProcess.SpawnOptions) => {
+			if (!/strict(\.exe)?$/.test(program) || !args[1]?.endsWith('Saved.strict') || !args.includes('values')) {
+				return spawn(program, args, options);
+			}
+			traces++;
+			open++;
+			const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { ...options,
+				env: { ...options.env, ELECTRON_RUN_AS_NODE: '1' } });
+			child.once('exit', () => open--);
+			return child;
+		} });
+		try {
+			fs.writeFileSync(file, source);
+			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
+			await until('The values', () => traces === 1, () => traces);
+			fs.writeFileSync(file, source.replace(/4|8/g, (digit) => digit === '4' ? '5' : '10'));
+			await until('The values after a save', () => traces === 2, () => traces);
+			fs.writeFileSync(file, source);
+			await until('The values after another save', () => traces === 3, () => traces);
+			await until('The end of the older traces', () => open === 1, () => open);
+		} finally {
+			Object.assign(childProcess, { spawn });
+			fs.rmSync(file);
+		}
+		await until('The end of the trace', () => open === 0, () => open);
+	});
+
 	test('types using a deleted one of another folder fail', async () => {
 		for (const name of ['Lent', 'Lender']) {
 			fs.mkdirSync(path.join(folder, name), { recursive: true });

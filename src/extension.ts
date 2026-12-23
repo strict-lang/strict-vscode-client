@@ -286,6 +286,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private readonly withLines = new Set<string>();
 	/** Files whose values were asked for since their last test. */
 	private readonly valued = new Set<string>();
+	/** The running value trace of each file, its next test ends it. */
+	private readonly traces = new Map<string, AbortController>();
 	private readonly slowValues = new SlowValues();
 	private running = 0;
 	/** The folder `strict check` runs for, one at a time beside the tests. */
@@ -321,6 +323,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		clearInterval(this.compilerTimer);
 		clearTimeout(this.memoryTimer);
 		this.aborts.forEach((abort) => abort.abort());
+		this.traces.forEach((trace) => trace.abort());
 		if (this.saveTimer) { clearTimeout(this.saveTimer); void this.memento.update('strict.testResults', this.cache); }
 		this.checks.dispose();
 		this.crashes.dispose();
@@ -468,6 +471,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 
 	private forget(file: string): void {
 		this.aborts.get(file)?.abort();
+		this.traces.get(file)?.abort();
 		this.queue.delete(file);
 		this.files.delete(file);
 		this.outcomes.delete(file);
@@ -588,6 +592,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 				this.checking = entry;
 			} else {
 				this.running++;
+				this.traces.get(entry)?.abort();
+				this.valued.delete(entry);
 			}
 			const waiters = this.waiting.get(entry) ?? [];
 			this.waiting.delete(entry);
@@ -605,6 +611,9 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 					this.running--;
 				}
 				this.next();
+				if (!isCheck) {
+					this.showValues();
+				}
 			});
 		}
 		if (slots === 0 && this.running === 0 && !this.checking && this.queue.size > 0 && root && !this.holds) {
@@ -725,8 +734,6 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		if (result.exitCode !== 0 && (revision !== this.revision || signal?.aborted)) {
 			delete this.cache[file]; this.saveCache();
 		} else if (stamp) { this.cache[file] = { stamp, run: result }; this.saveCache(); } else { delete this.cache[file]; this.saveCache(); }
-		this.valued.delete(file);
-		this.showValues();
 	}
 
 	/** Hit counts and assigned values of the lines of each visible tested file, once per test of it. */
@@ -743,22 +750,28 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		}
 	}
 
-// Trace visible files separately with a 20 s timeout. Older runs can overwrite newer values.
+	/** Traces a visible file for up to 20 s, the next test of it ends that. */
 	private async values(root: string, file: string): Promise<void> {
 		const project = projectOf(file);
 		const version = compiler.version;
-		const result = await runValues(root, strictPath(project, file), rootArgument(project, root), project);
+		const trace = new AbortController();
+		this.traces.set(file, trace);
+		const result = await runValues(root, strictPath(project, file), rootArgument(project, root), project, trace.signal);
+		if (this.traces.get(file) === trace) {
+			this.traces.delete(file);
+		}
+		if (trace.signal.aborted) {
+			return;
+		}
 		if (/Timed out after \d+ s$/.test(result.output.trim())) {
 			this.slowValues.add(file, version);
 			output.appendLine(`${file}: its values take too long to show, next try in 10 minutes or when it or strict changes`);
 		}
-		if (this.valued.has(file)) {
-			const values = lineValues(result.output, project);
-			this.scrunch().applyValues(file, values);
-			const saved = this.cache[file];
-			if (saved && saved.stamp === cachedInputs(file, project, path.join(root, compilerFile)) && result.exitCode === 0) {
-				saved.values = values; this.saveCache();
-			}
+		const values = lineValues(result.output, project);
+		this.scrunch().applyValues(file, values);
+		const saved = this.cache[file];
+		if (saved && saved.stamp === cachedInputs(file, project, path.join(root, compilerFile)) && result.exitCode === 0) {
+			saved.values = values; this.saveCache();
 		}
 	}
 
