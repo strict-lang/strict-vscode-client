@@ -1,0 +1,88 @@
+# Extension development
+
+Use the existing sibling [Strict checkout](https://github.com/strict-lang/Strict/blob/master/Development.md#command-line).
+Install [Bun](https://bun.sh/).
+
+```powershell
+bun install
+bun run test       # TypeScript, unit tests and ESLint
+bun run watch      # Compile on change
+bun run package    # Platform-specific VSIX with compiler and base types
+```
+
+**F5** opens sibling Strict repository in Extension Development Host. `STRICT_ROOT` overrides compiler for packaging.
+
+After packaging, install the VSIX and run **Developer: Reload Window**.
+
+```powershell
+code --install-extension (Get-ChildItem strict-language-*.vsix | Sort-Object LastWriteTime | Select-Object -Last 1).FullName --force
+```
+
+Orca highlights `.strict` files after `orca plugin install orca-plugin` in this repository.
+
+## Compiler
+
+Every test, check and run selects newest `strict.exe` from discovered Strict repositories. Without a repository,
+selection falls back to PATH, then compiler bundled in installed extension. Base types come from same folder.
+Rebuild compiler and next operation uses it. **Strict: Select Strict Folder** sets an explicit location;
+Strict output channel shows selected path and version.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `strict.root` | Empty | Explicit compiler and base-types folder; empty selects automatically |
+| `strict.timeoutSeconds` | `60` | Per-type test timeout |
+| `strict.slowTestMilliseconds` | `20` | Threshold for slow tests and coverage lines |
+| `strict.onDemandFolders` | Compiler, Bytecode, Runtime | Folders tested on save or explicit run rather than dependency changes |
+| `strict.suggestImplementations` | `true` | Suggest implementations verified against method tests |
+| `strict.checkExistingMethods` | `true` | Report methods already covered by existing methods |
+
+## Tasks and CLI
+
+**Tasks: Run Task → strict** lists workspace tests and checks, current-file builds and programs with argument-free `Run`.
+Saved tasks can pass arguments:
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [{ "type": "strict", "file": "Examples/Sum.strict", "args": ["5", "10"], "label": "Sum" }]
+}
+```
+
+Set `"command"` to `"test"`, `"check"`, `"build"` or `"update"` to run that command on `file` instead.
+`$strict` problem matcher reads test failures, validation issues and errors relative to workspace folder.
+
+Extension runs commands in file's git repository, else workspace folder, else file's folder. Paths use `/`.
+You can reproduce checks directly: `strict test <file>`, `strict check <folder>`, `strict build <file>`.
+`strict test <file> -` reads edited source from stdin; coverage adds `lines`. Program arguments follow base-types root:
+`strict <file> <root> <arguments>`. Package updates run as `strict update .` in target folder.
+
+## Results and editing
+
+SCrunch restores successful test results from valid `.strictbinary` source/data manifests and persists results and visible values across window reloads. Changed dependencies invalidate affected successful results. Failed results are also persisted; without a native success cache, their input check conservatively covers the project. Explicit test runs and **Time All Tests** do not force a retest either: Strict keeps passed unit tests in `obj/Name.strictbinary`, slow ones in `.slowpassed` and native ones in `.nativecache` with their test executable, only what changed runs again. `strict test <folder> full` wipes those caches.
+
+- Formatting fixes whitespace, then uses `strict format` when its output preserves code meaning.
+  Selection formatting fixes whitespace only. Enable `editor.formatOnSave` to format on save.
+- **Shift+Enter** evaluates a selection inline. A test ending in `is` or `is ?` offers **Fill expected value**.
+- Generated binaries and intermediate files are hidden by default. Editor uses tabs and a 120-character ruler.
+
+For safe fixes on save:
+
+```json
+"[strict]": {
+  "editor.codeActionsOnSave": { "source.fixAll.strict": "explicit" }
+}
+```
+
+## Limits
+
+Type information and navigation use a local source index until Strict provides a language server. Unknown receivers,
+operators and ambiguous type names can reduce precision. Rename only edits workspace files. Quick fixes generally
+edit one file, so review uses elsewhere after removing a parameter or renaming a member.
+
+Evaluation uses member and parameter defaults; implementation locals are unavailable. Coverage builds tested types
+natively and shows only their own lines. Testing summary duration measures publication, rather than test execution.
+Task problem links can miss files outside task's workspace folder; terminal links resolve more locations.
+Suggestions try up to 32 one-level calls and operators for the selected unfinished method using `strict test`.
+Weak tests can accept wrong behavior; add distinguishing cases. Normal checks report duplicate bodies without searching
+for replacements by running tests. Compilers providing `strict suggest` reuse compiled dependencies for the selected
+method; older compilers use separate `strict test` processes.
