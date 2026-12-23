@@ -85,6 +85,8 @@ suite('refactorings', () => {
 				'\nFramed(first Text, second Text) Text\n\tGizmo(3).Framed("(", ", ") is "(3, "']]]);
 		assert.deepStrictEqual(created(5, 'MethodNotFound: Number.Halved used in C:/Code/Gizmo.strict:6'), [
 			['Create method Halved in Number', [number.file, 0, 12, '\nHalved Number\n\t3.Halved is 1.5']]]);
+		assert.deepStrictEqual(created(5, './Gizmo.strict:line 6: MethodNotFound: Number.Halved'), [
+			['Create method Halved in Number', [number.file, 0, 12, '\nHalved Number\n\t3.Halved is 1.5']]]);
 		assert.deepStrictEqual(created(3, 'MethodNotFound: Gizmo.Framed used in C:/Code/Other.strict:4'), []);
 		assert.deepStrictEqual(created(2, 'MethodNotFound: Gizmo.Framed used in C:/Code/Gizmo.strict:4'), []);
 	});

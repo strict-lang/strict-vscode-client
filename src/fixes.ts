@@ -16,8 +16,16 @@ const titles = new Map([['ExtraWhitespacesFoundAtBeginningOfLine', 'Indent with 
 const renamedRules = new Set(['ParameterHidesMemberUseDifferentName', 'VariableHidesMemberUseDifferentName']);
 const safeMutable = 'VariableDeclaredAsMutableButValueNeverChanged';
 const isTrueRule = 'IsTrueIsNotNeeded';
-/** `TypeNotFound: Name used in File.strict:3` and the same for NameNotFound and MethodNotFound. */
-export const notFoundPattern = /^(TypeNotFound|NameNotFound|MethodNotFound): (\S+) used in (.+?\.strict):(\d+)/gm;
+/** `File.strict:line 3: TypeNotFound: Name` and the older `TypeNotFound: Name used in File.strict:3`. */
+const notFoundPattern =
+	/^(?:(.+?\.strict):line (\d+): )?(TypeNotFound|NameNotFound|MethodNotFound): (\S+)(?: used in (.+?\.strict):(\d+))?/gm;
+
+/** The names Strict did not find on the zero based line of the type typeName, with their rule. */
+export function namesNotFound(message: string, typeName: string, line: number): Array<{ rule: string; name: string }> {
+	return [...message.matchAll(notFoundPattern)].filter(([, file, at, , , oldFile, oldAt]) =>
+		Number(at ?? oldAt) - 1 === line && typeNameFromPath(file ?? oldFile) === typeName)
+		.map(([, , , rule, name]) => ({ rule, name }));
+}
 
 /** What a polished `strict check` message names after its rule, `five` in `Use constant here: five`. */
 export function issueTarget(message: string): string {
@@ -149,14 +157,13 @@ export function renamedPositions(lines: string[], line: number, name: string): A
 export function typeFixes(message: string, rule: string | undefined, lines: string[], line: number,
 	index: () => { own: StrictType; types: StrictType[] }): Fix[] {
 	const copied = rule === 'MethodAlreadyExists' ? /^(\w+)\.(\w+)$/.exec(issueTarget(message)) : undefined;
-	const unknown = [...message.matchAll(notFoundPattern)].find((match) => Number(match[4]) - 1 === line);
-	if (!copied && !unknown) {
+	if (!copied && message.search(notFoundPattern) < 0) {
 		return [];
 	}
 	const { own, types } = index();
+	const [unknown] = namesNotFound(message, own.name, line);
 	const fix = copied && copyFix(lines, line, copied[1], copied[2], own, types);
-	return fix ? [fix] : unknown && typeNameFromPath(unknown[3]) === own.name
-		? changes(unknown[1], unknown[2], lines, line, own, types) : [];
+	return fix ? [fix] : unknown ? changes(unknown.rule, unknown.name, lines, line, own, types) : [];
 }
 
 /** The call of typeName.methodName, which the method at line copies, built like copiedFrom builds it. */

@@ -509,7 +509,7 @@
           "${workspaceFolder}"
         ],
         "pattern": {
-          "regexp": "^(?=\\s*(?:(?:(?! (?:at|in) ).)+?\\.strict:line \\d+: )?(.*?)(?: (?:at|in) (?:(?! (?:at|in) ).)+?\\.strict:(?:line )?\\d+.*)?$)(?:Test failed: .*? at |\\w+: .*? in |\\s+at \\S+ in )?((?:(?! (?:at|in) ).)+?\\.strict):(?:line )?(\\d+)",
+          "regexp": "^(?!.*\\.strict:line \\d+: Hint: )(?=\\s*(?:(?:(?! (?:at|in) ).)+?\\.strict:line \\d+: )?(.*?)(?: (?:at|in) (?:(?! (?:at|in) ).)+?\\.strict:(?:line )?\\d+.*)?$)(?:Test failed: .*? at |\\w+: .*? in |\\s+at \\S+ in )?((?:(?! (?:at|in) ).)+?\\.strict):(?:line )?(\\d+)",
           "message": 1,
           "file": 2,
           "line": 3

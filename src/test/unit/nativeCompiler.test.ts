@@ -3,8 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	checkIssues, crashLocation, crashText, dependents, focusedQueue, gitIgnored, isOnDemand, lineCounts, lineValues, nextProblem, runProcess,
-	startProcess, stopProcess, testProcesses, testResults
+	checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, gitIgnored, isOnDemand, lineCounts, lineValues, nextProblem,
+	runProcess, startProcess, stopProcess, testProcesses, testResults
 } from '../../nativeCompiler';
 import { isIgnoredBy } from '../../paths';
 
@@ -91,6 +91,33 @@ suite('native compiler', () => {
 			assert.deepStrictEqual(testResults(adder, 'file:///Adder.strict', run).map((result) => [result.state, result.cached]),
 				[[1, true], [1, true]], output);
 		}
+	});
+
+	test('a file without unit tests is no crash and its slow or internal tests did not pass', () => {
+		const slow = adder.replace('Add(first Number, second Number) Number', 'Add(first Number, second Number) Number slow');
+		for (const output of ['No unit tests in Adder.strict\n', 'No unit tests in Adder.strict, 1 test of slow methods skipped\n',
+			'3 internal tests not run in Adder.strict, strict test Adder.strict unit runs them\n']) {
+			const run = { exitCode: 0, durationMs: 1, output };
+			assert.strictEqual(crashText(run), undefined, output);
+			assert.deepStrictEqual(testResults(slow, 'file:///Adder.strict', run), [], output);
+			assert.deepStrictEqual(testResults(adder, 'file:///Adder.strict', run), [], output);
+		}
+	});
+
+	test('the notice of an outdated compiler is neither console output nor part of an error', () => {
+		const notice = 'C:\\Strict\\strict.exe is older than the Strict sources, strict build full updates it\n';
+		const passed = { exitCode: 0, durationMs: 1, output: `${notice}All tests passed in Adder.strict, 2 tests, stored\n` };
+		assert.deepStrictEqual(testResults(adder, 'file:///Adder.strict', passed).map((result) => result.consoleOutput),
+			[undefined, undefined]);
+		assert.strictEqual(crashText({ exitCode: 1, durationMs: 1, output: `${notice}./Adder.strict:line 4: NameNotFound: frst\n` }),
+			'./Adder.strict:line 4: NameNotFound: frst');
+	});
+
+	test('errorRule is the rule of an error before or after its location', () => {
+		assert.strictEqual(errorRule('./Adder.strict:line 4: NameNotFound: frst'), 'NameNotFound');
+		assert.strictEqual(errorRule('Error: ResultMustBeUsed: a.Stop in Queue.strict:line 66, use the value'), 'ResultMustBeUsed');
+		assert.strictEqual(errorRule('ParsingFailed: number +* 2 in Bad.strict:5'), 'ParsingFailed');
+		assert.strictEqual(errorRule('Strict crashed with exit code 1'), undefined);
 	});
 
 	test('a real strict test pass, with its count, stays a pass when the compiler also prints that it was not rebuilt', () => {
@@ -387,6 +414,16 @@ suite('native compiler', () => {
 			[8, 'ParameterHidesMemberUseDifferentName', 'value']
 		]);
 		assert.strictEqual(issues[0].file, path.resolve('C:\\Strict', 'Examples', 'Bad.strict'));
+	});
+
+	test('checkIssues keep an error the tests of the check print again once, a speed hint is no issue', () => {
+		const issues = checkIssues(['./Broken.strict:line 4: NameNotFound: nmber', 'Validation issues: 1',
+			'Broken.strict:line 4: NameNotFound: nmber', '1 tests failed in ./Failing.strict'].join('\n'), 'C:\\Strict');
+		assert.deepStrictEqual(issues.map((issue) => [issue.line, issue.rule, issue.target, issue.isHint]),
+			[[3, 'NameNotFound', 'nmber', undefined]]);
+		const hints = checkIssues('Validation issues: 0\nOracle.strict:line 6: Hint: Result loops over 64 bit numbers (numbers) one by one, ' +
+			'a vector loop needs Float32s or value.Bits is 32', 'C:\\Strict');
+		assert.deepStrictEqual(hints.map((issue) => [issue.line, issue.rule, issue.isHint]), [[5, 'Hint', true]]);
 	});
 
 	test('dependents follow type names transitively and skip unrelated files', () => {

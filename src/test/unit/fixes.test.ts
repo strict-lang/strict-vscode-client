@@ -85,6 +85,11 @@ suite('fixes', () => {
 		assert.deepStrictEqual(changes('NameNotFound: factr used in ./Shop.strict:4', 3), [['Change to factor', '3 17 3 22']]);
 		assert.deepStrictEqual(changes('MethodNotFound: Number.Clampp used in ./Shop.strict:4', 3), [['Change to Clamp', '3 7 3 13']]);
 		assert.deepStrictEqual(changes('NameNotFound: factr used in ./Other.strict:4', 3), []);
+		assert.deepStrictEqual(changes('./Shop.strict:line 1: TypeNotFound: Numbr is not in this folder (or in a GitHub repository ' +
+			'linked in README.md). Fix the typo or link its package.', 0), [['Change to number', '0 4 0 9', '3 1 3 6', '3 26 3 31']]);
+		assert.deepStrictEqual(changes('./Shop.strict:line 4: NameNotFound: factr', 3), [['Change to factor', '3 17 3 22']]);
+		assert.deepStrictEqual(changes('Shop.strict:line 4: MethodNotFound: Number.Clampp', 3), [['Change to Clamp', '3 7 3 13']]);
+		assert.deepStrictEqual(changes('./Other.strict:line 4: NameNotFound: factr', 3), []);
 		const printer = parseType('C:/Code/Printer.strict', ['has count', 'has cot', 'has out', 'has court', 'has total'].join('\n'));
 		assert.deepStrictEqual(typeFixes('NameNotFound: cout used in Printer.strict:1', undefined, ['\tcout'], 0, () =>
 			({ own: printer, types: [printer] })).map((fix) => fix.title), ['Change to count', 'Change to cot', 'Change to out']);

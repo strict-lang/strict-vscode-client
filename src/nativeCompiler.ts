@@ -8,7 +8,7 @@ import { TestRunnerNotification } from './testResults';
 
 export type StrictRun = { exitCode: number; output: string; durationMs: number };
 export type RunOptions = { signal?: AbortSignal; timeoutMs?: number; cwd?: string; input?: string };
-export type CheckIssue = { file: string; line: number; rule: string; target: string };
+export type CheckIssue = { file: string; line: number; rule: string; target: string; isHint?: boolean };
 export type LineCount = { file: string; line: number; executions: number; ms: number; selfMs: number };
 /** How often a line ran in `strict test <file> <root> values` with what it calculated when that was the same on every hit
  * (`sum = 5 + 3 = 8` is name sum, value `5 + 3 = 8`), else each, its values per hit (`false, true, ...`). */
@@ -18,7 +18,11 @@ const defaultTimeoutMs = 60000;
 const upToDateLine = /^Tests up to date: /m;
 /** Ends a test run. A pass may add `, 13 tests` and `, stored`. A file with a too-slow test ends
  * `N tests failed, S too slow, U not judged in File`. `Tests up to date:` means native tests passed and nothing changed. */
-const summaryLine = /^(?:All tests passed in |\d+ (?:tests )?failed(?:, \d+ too slow, \d+ not judged)? in |Tests up to date: )/m;
+const summaryLine = /^(?:All tests passed in |\d+ (?:tests )?failed(?:, \d+ too slow, \d+ not judged)? in |Tests up to date: |No unit tests in |\d+ internal tests? not run in )/m;
+/** `No unit tests in File, 2 tests of slow methods skipped` or `3 internal tests not run in File, ...`: no test ran or passed. */
+const withoutTestsLine = /^(?:No unit tests in |\d+ internal tests? not run in )/m;
+/** `C:/Strict/strict.exe is older than the Strict sources, strict build full updates it`, about the compiler, not the file. */
+const outdatedLine = /strict(?:\.exe)? is older than the (?:pulled )?Strict sources, /;
 const builtLine = /^Built .+\.test(\.exe)?(, unchanged)?$/;
 const lineCount = /^Line (.+?\.strict):(\d+) executed (\d+) times in (\d+(?:\.\d+)?) ms \(self (-?\d+(?:\.\d+)?) ms\)$/;
 const valueLine = /^Value (.+?\.strict):line (\d+) hit (\d+) times(?:(, each: (.*))|: (.+?) = (.*))?$/;
@@ -28,7 +32,7 @@ const stackLine = /^\s+(at .+ in .+:line \d+|\.\.\. \(skipped \d+ lines\))$/;
 const issuePattern = /^(.+?\.strict):line (\d+): (\w+): (.*)$/;
 /** `Rule: detail in File.strict:line N` or `File.strict:N`, and `File.strict:line N: Rule: detail` (SourceIsEmpty and the check rules). */
 const errorInFile = /^\w+: .* in (.+?\.strict):(?:line )?(\d+)/m;
-const errorAtLine = /^(.+?\.strict):line (\d+): \w+: /m;
+const errorAtLine = /^(.+?\.strict):line (\d+): (\w+): /m;
 const timedOutLine = /^Timed out after \S+ s$/m;
 const overBudget = 'TestDurationMustNotExceedHundredMilliseconds';
 export const testDuration = / \((\d+(?:\.\d+)?) ms\)$/;
@@ -147,7 +151,7 @@ function isStoppedByBudget(output: string): boolean {
 function printedText(output: string): string {
 	return output.split(/\r?\n/).map((line) => line.replace(testDuration, '')).filter((line) => line.trim() &&
 		!testLine.test(line) && !line.startsWith('  got: ') && !stackLine.test(line) && !summaryLine.test(line) &&
-		!notJudgedLine.test(line) && !builtLine.test(line) && !lineCount.test(line)).join('\n');
+		!notJudgedLine.test(line) && !outdatedLine.test(line) && !builtLine.test(line) && !lineCount.test(line)).join('\n');
 }
 
 /** File and zero based line of the error Strict reports, like `ParsingFailed: ... in Examples/Bad.strict:5`,
@@ -155,6 +159,11 @@ function printedText(output: string): string {
 export function crashLocation(output: string, root: string): { file: string; line: number } | undefined {
 	const match = errorInFile.exec(output) ?? errorAtLine.exec(output);
 	return match ? { file: path.resolve(root, match[1]), line: Number(match[2]) - 1 } : undefined;
+}
+
+/** The rule of the error Strict reports, `NameNotFound` in `./Examples/Bad.strict:line 4: NameNotFound: frst`. */
+export function errorRule(text: string): string | undefined {
+	return errorAtLine.exec(text)?.[3] ?? /^(?:Error: )?(\w+): /.exec(text)?.[1];
 }
 
 /** A problem shown as the next one to fix: an error stopping all tests of a file, a failed test or a `strict check` issue. */
@@ -202,7 +211,7 @@ export function testResults(source: string, uri: string, run: StrictRun): TestRu
 			actual, stackTrace: stack.slice(0, stackEnd < 0 ? undefined : stackEnd).map((next) => next.trim()).join('\n') || undefined }]
 			: [];
 	});
-	const isCached = crash === undefined && printed.length === 0;
+	const isCached = crash === undefined && printed.length === 0 && !withoutTestsLine.test(run.output);
 	const last = printed[printed.length - 1];
 	const result = (expression: string, lineNumber: number, methodName: string, found?: typeof printed[number]):
 		TestRunnerNotification => {
@@ -254,12 +263,15 @@ export function testResults(source: string, uri: string, run: StrictRun): TestRu
 			test.method, test)));
 }
 
-/** Issues printed by `strict check` as `file:line N: Rule: target`, line is zero based. */
+/** Issues printed by `strict check` as `file:line N: Rule: target`, line is zero based, each once: the tests it runs afterwards
+ * print an error again. `file:line N: Hint: text` is advice about speed. */
 export function checkIssues(output: string, root: string): CheckIssue[] {
-	return output.split(/\r?\n/).flatMap((line) => {
+	const issues = output.split(/\r?\n/).flatMap((line): Array<[string, CheckIssue]> => {
 		const match = issuePattern.exec(line);
-		return match ? [{ file: path.resolve(root, match[1]), line: Number(match[2]) - 1, rule: match[3], target: match[4] }] : [];
+		const issue = match && { file: path.resolve(root, match[1]), line: Number(match[2]) - 1, rule: match[3], target: match[4] };
+		return issue ? [[JSON.stringify(issue), issue.rule === 'Hint' ? { ...issue, isHint: true } : issue]] : [];
 	});
+	return [...new Map(issues).values()];
 }
 
 /** Lines `strict test <file> lines` printed as `Line Foo.strict:12 executed 340 times in 1.25 ms (self 0.40 ms)`, ms includes

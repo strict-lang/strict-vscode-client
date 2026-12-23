@@ -10,8 +10,8 @@ import { DiagnosticHighlighter, polishDiagnostic } from './diagnostics';
 import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
-	checkIssues, crashLocation, crashText, dependents, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue, nextProblem,
-	Problem, runStrict, StrictRun, startProcess, stopProcess, testProcesses, testResults
+	checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
+	nextProblem, Problem, runStrict, StrictRun, startProcess, stopProcess, testProcesses, testResults
 } from './nativeCompiler';
 import {
 	compilerFile, findStrictRoot, normalizeFsPath, projectFolder, resolveIn, rootArgument, strictNotFound, strictPath, strictRoots
@@ -418,7 +418,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	/** Whether focus is still tested or checked, failed or has check issues. */
 	private isRed(focus: string): boolean {
 		return [focus, path.dirname(focus)].some((entry) => this.queue.has(entry) || this.aborts.has(entry)) ||
-			this.outcomes.get(focus) === false || (this.checks.get(vscode.Uri.file(focus))?.length ?? 0) > 0;
+			this.outcomes.get(focus) === false || this.checks.get(vscode.Uri.file(focus))?.some(isError) === true;
 	}
 
 	private next(): void {
@@ -457,7 +457,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private showNext(focus: string | undefined): void {
 		const problems: Problem[] = [];
 		const add = (collection: vscode.DiagnosticCollection, kind: Problem['kind']) => collection.forEach((uri, diagnostics) =>
-			diagnostics.forEach((diagnostic) => {
+			diagnostics.filter(isError).forEach((diagnostic) => {
 				const where = diagnostic.relatedInformation?.[0]?.location ?? new vscode.Location(uri, diagnostic.range);
 				problems.push({ file: where.uri.fsPath, line: where.range.start.line, message: diagnostic.message, kind });
 			}));
@@ -507,7 +507,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			vscode.DiagnosticSeverity.Error);
 		if (diagnostic) {
 			diagnostic.source = testErrorSource;
-			diagnostic.code = /^(?:Error: )?(\w+): /.exec(diagnostic.message)?.[1];
+			diagnostic.code = errorRule(diagnostic.message);
 			if (location && !isOwn) {
 				diagnostic.relatedInformation = [new vscode.DiagnosticRelatedInformation(new vscode.Location(
 					vscode.Uri.file(location.file), new vscode.Position(location.line, 0)), crash.split('\n')[0])];
@@ -586,7 +586,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			const source = readText(file);
 			return [vscode.Uri.file(file), issues.filter((issue) => normalizeFsPath(issue.file) === key).map((issue) => {
 				const diagnostic = new vscode.Diagnostic(lineRange(source, issue.line), issue.target,
-					vscode.DiagnosticSeverity.Error);
+					issue.isHint ? vscode.DiagnosticSeverity.Information : vscode.DiagnosticSeverity.Error);
 				diagnostic.code = issue.rule;
 				return polishDiagnostic(diagnostic, vscode.Uri.file(file), root);
 			})] as const;
@@ -605,6 +605,11 @@ function setChanged(collection: vscode.DiagnosticCollection, uri: vscode.Uri, di
 	if (text(collection.get(uri) ?? []) !== text(diagnostics)) {
 		collection.set(uri, diagnostics);
 	}
+}
+
+/** Hints about speed are neither red nor the next problem. */
+function isError(diagnostic: vscode.Diagnostic): boolean {
+	return diagnostic.severity === vscode.DiagnosticSeverity.Error;
 }
 
 function isNewer(file: string, than: string): boolean {

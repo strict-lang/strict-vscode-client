@@ -104,6 +104,8 @@ suite('tasks', () => {
 		assert.deepStrictEqual(problem('\tat Character.from in Character.strict:line 10'), ['Character.strict', 10, 'at Character.from']);
 		assert.strictEqual(problem('Test passed: Adder(1, 2).Add is 3 in Add at Examples/Adder.strict:line 4 (0.02 ms)'), null);
 		assert.strictEqual(problem('1 tests failed in Examples/Adder.strict'), null);
+		assert.strictEqual(problem('No unit tests in Examples/Adder.strict'), null);
+		assert.strictEqual(problem('Oracle.strict:line 6: Hint: Result loops over 64 bit numbers (numbers) one by one'), null);
 		assert.strictEqual(problem('Test too slow: Adder(1, 2).Add is 4 in Add at Examples/Adder.strict:line 4 (300 ms)'), null);
 		assert.strictEqual(problem('Test too slow: 3 is in (1, 2) in Has at Has.strict:line 3 (stopped, the tests after it in this process are not judged)'), null);
 		assert.strictEqual(problem('0 tests failed, 1 too slow, 0 not judged in Examples/Adder.strict'), null);

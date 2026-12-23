@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { notFoundPattern } from './fixes';
+import { namesNotFound } from './fixes';
 import { discoverStrictTests, typeNameFromPath } from './scrunchDiscover';
 import {
 	chainBefore, closingBracket, introducedLocal, keywords, resolve, Scope, splitArguments, StrictType, typeNamed, valueType
@@ -86,12 +86,11 @@ export function inlineLet(lines: string[], line: number, scope: Scope): Refactor
  * on (with that line as its first test when it is one), an unknown type as a new file next to file. */
 export function creations(message: string, file: string, lines: string[], line: number, scope: Scope,
 	read: (file: string) => string): Refactoring[] {
-	return [...message.matchAll(notFoundPattern)].filter((found) => Number(found[4]) === line + 1 && /^\w+(\.\w+)?$/.test(found[2]) &&
-		typeNameFromPath(found[3]) === typeNameFromPath(file)).flatMap(([, error, name]) => {
+	return namesNotFound(message, typeNameFromPath(file), line).filter(({ name }) => /^\w+(\.\w+)?$/.test(name)).flatMap(({ rule, name }) => {
 		const dot = name.lastIndexOf('.');
 		const owner = dot > 0 ? typeNamed(name.slice(0, dot), scope.types)?.type : scope.own;
 		const method = owner ? createdMethod(name.slice(dot + 1), dot > 0, owner, lines, line, scope, read) : [];
-		return [...error === 'TypeNotFound' ? createdType(name, file, lines[line], scope) : [], ...method];
+		return [...rule === 'TypeNotFound' ? createdType(name, file, lines[line], scope) : [], ...method];
 	});
 }
 
