@@ -1,5 +1,6 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
+import os = require('os');
 import * as path from 'path';
 import * as vscode from 'vscode';
 
@@ -48,6 +49,23 @@ suite('editing with the installed strict', function () {
 		assert.ok(change?.edit, actions.map((action) => action.title).join(', '));
 		assert.ok(await vscode.workspace.applyEdit(change.edit));
 		assert.strictEqual(document.getText().replace(/\r/g, ''), adder);
+		await until('The repair', () => problems(document).length === 0, () => problems(document));
+	});
+
+	test('tests wait while memory is short and start when some is free again', async () => {
+		const document = await open('Adder.strict');
+		const at = new vscode.Range(3, 1, 3, 7);
+		const freemem = os.freemem;
+		Object.assign(os, { freemem: () => 0 });
+		try {
+			await vscode.window.activeTextEditor!.edit((edit) => edit.replace(at, 'numbr'));
+			await new Promise((resolve) => setTimeout(resolve, 3000));
+			assert.deepStrictEqual(problems(document), []);
+		} finally {
+			Object.assign(os, { freemem });
+		}
+		await until('The error', () => problems(document).length > 0, () => problems(document));
+		await vscode.window.activeTextEditor!.edit((edit) => edit.replace(new vscode.Range(3, 1, 3, 6), 'number'));
 		await until('The repair', () => problems(document).length === 0, () => problems(document));
 	});
 
