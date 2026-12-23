@@ -20,7 +20,7 @@ import { formatDiagnosticMessage, ruleSource } from './diagnosticMessages';
 import { parseStackFrames } from './testResults';
 
 const ruleTargets = new Map<string, Uri>();
-const rulesSection = Uri.parse('https://github.com/strict-lang/Strict#rules-worth-knowing');
+const rulesSection = Uri.parse('https://github.com/strict-lang/Strict/blob/master/Language.md#rules-worth-knowing');
 
 export {
 	extractDiagnosticDetail,
@@ -87,7 +87,7 @@ function fileLine(file: string, line: number): string {
 }
 
 // Cache by rule and Strict folder; bundled compiler has no Validators sources.
-/** The line of the Validators of the Strict folder in use reporting rule, else the rules section of the Strict README. */
+/** The line of the Validators of the Strict folder in use reporting rule, else the rules section of the Strict Language.md. */
 function ruleTarget(rule: string, root: string | undefined): Uri {
 	const key = `${root}|${rule}`;
 	if (!ruleTargets.has(key)) {

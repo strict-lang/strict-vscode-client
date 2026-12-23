@@ -217,14 +217,19 @@ suite('native compiler', () => {
 
 	test('runProcess also stops the processes it started when its signal aborts', async () => {
 		const abort = new AbortController();
-		setTimeout(() => abort.abort(), 500);
-		const run = await runProcess(process.execPath, ['-e', 'console.log(require("child_process").spawn(process.execPath, ' +
-			'["-e", "setTimeout(() => {}, 9000)"], { stdio: "ignore", detached: process.platform === "win32" }).pid); ' +
-			'setTimeout(() => {}, 9000)'], os.tmpdir(),
+		const started = path.join(os.tmpdir(), `strict-started-${process.pid}`);
+		const poll = setInterval(() => fs.existsSync(started) && fs.readFileSync(started, 'utf8') && abort.abort(), 10);
+		const run = await runProcess(process.execPath, ['-e', 'require("fs").writeFileSync(process.argv[1], String(' +
+			'require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 9000)"], { stdio: "ignore", ' +
+			'detached: process.platform === "win32" }).pid)); setTimeout(() => {}, 9000)', started], os.tmpdir(),
 			{ signal: abort.signal });
+		clearInterval(poll);
+		const id = Number(fs.readFileSync(started, 'utf8'));
+		fs.rmSync(started);
+		assert.ok(id > 0);
 		const isRunning = () => {
 			try {
-				return process.kill(Number(run.output.split(/\r?\n/)[0]), 0);
+				return process.kill(id, 0);
 			} catch {
 				return false;
 			}
