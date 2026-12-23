@@ -224,9 +224,10 @@ export function focusedQueue(queue: string[], focus: string | undefined, isRed: 
 	if (!focus) {
 		return queue;
 	}
-	const own = [normalizeFsPath(focus), normalizeFsPath(path.dirname(focus))];
-	const first = own.flatMap((key) => queue.filter((entry) => normalizeFsPath(entry) === key));
-	return isRed ? first : [...first, ...queue.filter((entry) => !own.includes(normalizeFsPath(entry)))];
+	const own = [focus, path.dirname(focus)].map((entry) => queue.filter((other) => other.length === entry.length &&
+		normalizeFsPath(other) === normalizeFsPath(entry)));
+	const first = own.flat();
+	return isRed ? first : [...first, ...queue.filter((entry) => !first.includes(entry))];
 }
 
 /** One result per test line Strict printed (a slow test printed as passed and then as failed for taking too long failed).

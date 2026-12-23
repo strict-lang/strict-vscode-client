@@ -22,3 +22,22 @@ export async function inSlices<T>(items: Iterable<T>, action: (item: T) => void)
 		action(item);
 	}
 }
+
+/** Runs action at once, calls in the next ms after a run share one run at their end. */
+export function atMostEvery(ms: number, action: () => void): () => void {
+	let ran = -Infinity;
+	let waiting: ReturnType<typeof setTimeout> | undefined;
+	const run = () => {
+		waiting = undefined;
+		ran = performance.now();
+		action();
+	};
+	return () => {
+		const wait = ran + ms - performance.now();
+		if (wait <= 0 && !waiting) {
+			run();
+		} else {
+			waiting ??= setTimeout(run, Math.max(0, wait));
+		}
+	};
+}

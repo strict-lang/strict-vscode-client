@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { inSlices, manyAtOnce } from '../../slices';
+import { atMostEvery, inSlices, manyAtOnce } from '../../slices';
 
 suite('slices', () => {
 	test('other work runs between the items, none is lost or out of order', async () => {
@@ -25,5 +25,20 @@ suite('slices', () => {
 		assert.deepStrictEqual(read, files.map((file) => file * 2));
 		const took = performance.now() - started;
 		assert.ok(took < 1500, `500 files of 5 ms took ${Math.round(took)} ms`);
+	});
+
+	test('atMostEvery runs the first call at once and all further ones together at the end of the time', async () => {
+		const ran: number[] = [];
+		const start = performance.now();
+		const show = atMostEvery(100, () => ran.push(performance.now() - start));
+		for (let call = 0; call < 500; call++) {
+			show();
+		}
+		assert.strictEqual(ran.length, 1);
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		assert.strictEqual(ran.length, 2);
+		assert.ok(ran[0] < 50 && ran[1] >= 95, ran.join(' '));
+		show();
+		assert.strictEqual(ran.length, 3);
 	});
 });

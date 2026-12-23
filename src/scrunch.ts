@@ -53,7 +53,7 @@ import {
 	TimingHistory,
 	visibleMethods
 } from './scrunchModel';
-import { inSlices, manyAtOnce } from './slices';
+import { atMostEvery, inSlices, manyAtOnce } from './slices';
 import {
 	formatDuration,
 	formatErrorSummary,
@@ -114,6 +114,7 @@ export class ScrunchController implements Disposable {
 	private readonly status: StatusBarItem;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 	private busyFiles = 0;
+	private readonly updateStatus = atMostEvery(250, () => this.showStatus());
 	private readonly processTimes = new Map<string, { file: string; processMs: number; testsMs: number }>();
 	private readonly lineCounts = new Map<string, Map<number, LineCount>>();
 	private readonly values = new Map<string, Map<number, LineValue>>();
@@ -202,7 +203,7 @@ export class ScrunchController implements Disposable {
 	}
 
 	/** Passed, failed and slow tests of the last runs in the status bar, spinning while Strict runs. */
-	private updateStatus(): void {
+	private showStatus(): void {
 		const all = [...this.results.values()].flatMap((byLine) => [...byLine.values()]).filter((result) => result.expression);
 		const failed = all.filter((result) => result.state === 0).length;
 		const open = all.filter((result) => result.state !== 0 && result.state !== 1).length;

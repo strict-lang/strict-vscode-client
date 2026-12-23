@@ -21,7 +21,7 @@ import {
 import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath, usesSource } from './scrunchCache';
 import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDiscover';
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
-import { inSlices, manyAtOnce } from './slices';
+import { atMostEvery, inSlices, manyAtOnce } from './slices';
 import { rememberClient, stopOwnServers } from './strictServers';
 import { detectedTasks, nativeGame, runTargets, StrictTask, taskCommand } from './tasks';
 
@@ -99,6 +99,7 @@ export function activate(context: vscode.ExtensionContext):
 		}),
 		vscode.workspace.onDidChangeConfiguration((event) => {
 			if (event.affectsConfiguration('strict.root')) {
+				foundRoot = undefined;
 				void scrunch.discoverWorkspace();
 			} else if (event.affectsConfiguration('strict.slowTestMilliseconds')) {
 				readSettings();
@@ -130,8 +131,15 @@ export async function deactivate(): Promise<void> {
 }
 
 function strictRoot(): string | undefined {
-	return findStrictRoot(...rootSearch());
+	if (!foundRoot || performance.now() - foundRoot.at > statusMs) {
+		foundRoot = { root: findStrictRoot(...rootSearch()), at: performance.now() };
+	}
+	return foundRoot.root;
 }
+
+/** The status bar changes and strictRoot looks for a newer strict at most this often, hundreds of tests end one after another. */
+const statusMs = 250;
+let foundRoot: { root: string | undefined; at: number } | undefined;
 
 /** Where findStrictRoot and strictRoots look: strict.root, the workspace folders and this extension. */
 function rootSearch(): [string | undefined, string[], string] {
@@ -271,6 +279,9 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private readonly valued = new Set<string>();
 	private running = 0;
 	private memoryTimer: ReturnType<typeof setTimeout> | undefined;
+	private readonly refreshStatus = atMostEvery(statusMs, () => void vscode.commands.executeCommand(refreshStatusCommand));
+	private readonly showNextSoon = atMostEvery(statusMs, () => this.showNext(this.focus()));
+	private lastFocus = '';
 	private holds = 0;
 	private revision = 0;
 	private readonly failedStamps = new Map<string, Promise<string>>();
@@ -495,7 +506,12 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private focus(): string | undefined {
 		const document = vscode.window.activeTextEditor?.document;
 		const key = document?.languageId === 'strict' ? normalizeFsPath(document.uri.fsPath) : undefined;
-		return key ? [...this.files].find((file) => normalizeFsPath(file) === key) : undefined;
+		if (!key || this.files.has(this.lastFocus) && normalizeFsPath(this.lastFocus) === key) {
+			return key && this.lastFocus;
+		}
+		const focus = [...this.files].find((file) => normalizeFsPath(file) === key);
+		this.lastFocus = focus ?? '';
+		return focus;
 	}
 
 	/** Whether focus is still tested or checked, failed or has check issues. */
@@ -506,14 +522,15 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 
 	private next(): void {
 		const root = strictRoot();
-		void vscode.commands.executeCommand(refreshStatusCommand);
+		this.refreshStatus();
 		const slots = testProcesses(vscode.workspace.getConfiguration('strict').get<number>('parallelTests', 0), os.cpus().length, memoryNow());
 		clearTimeout(this.memoryTimer);
+		this.memoryTimer = undefined;
 		const focus = this.focus();
 		if (focus && this.retests.delete(focus)) {
 			this.queue.add(focus);
 		}
-		const requested = [...this.queue].filter((entry) => this.waiting.has(entry));
+		const requested = this.waiting.size > 0 ? [...this.queue].filter((entry) => this.waiting.has(entry)) : [];
 		for (const entry of new Set([...focusedQueue([...this.queue], focus, focus !== undefined && this.isRed(focus)), ...requested])) {
 			if (!root || this.holds || this.running >= slots) {
 				break;
@@ -542,11 +559,18 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			this.nextStatus.show();
 			return;
 		}
-		this.showNext(focus);
+		this.showNextSoon();
 	}
 
 	/** Once everything ran and focus is green: the next problem elsewhere in the status bar, a click opens it. */
 	private showNext(focus: string | undefined): void {
+		if (this.memoryTimer) {
+			return;
+		}
+		if (this.running > 0 || this.queue.size > 0 || focus && this.isRed(focus)) {
+			this.nextStatus.hide();
+			return;
+		}
 		const problems: Problem[] = [];
 		const add = (collection: vscode.DiagnosticCollection, kind: Problem['kind']) => collection.forEach((uri, diagnostics) =>
 			diagnostics.filter(isError).forEach((diagnostic) => {
@@ -556,8 +580,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		add(this.crashes, 'crash');
 		add(this.checks, 'check');
 		const all = problems.concat(this.scrunch().failedTests());
-		const isIdle = this.running === 0 && this.queue.size === 0 && !(focus && this.isRed(focus));
-		const problem = isIdle ? nextProblem(all, focus) : undefined;
+		const problem = nextProblem(all, focus);
 		if (!problem) {
 			this.nextStatus.hide();
 			return;
@@ -608,7 +631,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		afterTyping(`crashes ${file}`, () => {
 			setChanged(this.crashes, uri, diagnostic ? [diagnostic] : []);
 			this.showChecks(uri);
-			this.next();
+			this.showNextSoon();
 		});
 		if (crash) {
 			output.appendLine(`${file}: ${crash}`);
