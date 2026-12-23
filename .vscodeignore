@@ -16,7 +16,9 @@ out/test/**
 **/*.vsix
 strict.mjs
 bun.lock
-Agents.md
+AGENTS.md
+CLAUDE.md
+Development.md
 out/strict-work/**
 out/strict-verify/**
 out/*.py
