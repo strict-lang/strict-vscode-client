@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { normalizeFsPath } from './paths';
 import {
-	callBefore, called, calledEntry, chainBefore, Entry, isTrait, isTypeCalled, keywords, localsOf, membersOf, parseType, resolve, Scope,
+	callBefore, called, calledEntry, chainBefore, Entry, isTrait, isTypeCalled, keywords, localsOf, membersOf, packageBefore, parseType, resolve, Scope,
 	scopeAt, statementBefore, StrictMethod, StrictType, typeNamed,
 	typesKnownTo, visibleFrom
 } from './strictIndex';
@@ -42,7 +42,7 @@ export function targetAt(source: Source, types: StrictType[], line: number, char
 		return { name: word.word, owner: own, method };
 	}
 	const entry = entryAt(lines, word, scope, line);
-	const named = typeNamed(word.word, scope.types);
+	const named = typeNamed(packageBefore(lines[line].slice(0, word.character)) + word.word, scope.types);
 	const type = named?.element && named.type.name !== word.word ? typeNamed(named.element, scope.types)?.type : named?.type;
 	return entry ? { name: entry.name, owner: entry.owner } : type && !word.dotted ? { name: type.name, owner: type, isType: true }
 		: undefined;
@@ -251,7 +251,8 @@ function entryAt(lines: string[], word: Word, scope: Scope, line: number): Entry
 	if (argument) {
 		return argument.member ? argument : undefined;
 	}
-	if (word.isOuter && scope.loops.length === 0 && typeNamed(word.word, scope.types)) {
+	if ((word.isOuter && scope.loops.length === 0 || packageBefore(lines[line].slice(0, word.character))) &&
+		typeNamed(word.word, scope.types)) {
 		return undefined;
 	}
 	const named = (entries: Entry[]) => entries.filter((entry) => entry.name === word.word);

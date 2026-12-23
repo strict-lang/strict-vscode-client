@@ -1,7 +1,7 @@
 import { sameType } from './implementations';
 import { normalizeFsPath } from './paths';
 import {
-	callBefore, chainBefore, Entry, introducedLocal, isTrait, memberResolved, membersOf, resolve, Resolved, Scope, scopeAt,
+	callBefore, chainBefore, Entry, introducedLocal, isTrait, memberResolved, membersOf, packageBefore, resolve, Resolved, Scope, scopeAt,
 	StrictMember, StrictMethod, StrictType, typeNamed
 } from './strictIndex';
 
@@ -94,11 +94,17 @@ function tokenOf(name: string, before: string, scope: Scope, ownEntries: Entry[]
 	}
 	const local = scope.locals.get(name);
 	const entry = ownEntries.find((candidate) => candidate.name === name);
-	const type = /^[A-Z]/.test(name) ? typeNamed(name, scope.types)?.type : undefined;
-	return scope.method?.parameters.some((parameter) => parameter.name === name) ? ['parameter']
+	const packages = packageBefore(before);
+	const type = /^[A-Z]/.test(name) ? typeNamed(packages + name, scope.types)?.type : undefined;
+	return packages && type ? typeToken(type, root)
+		: scope.method?.parameters.some((parameter) => parameter.name === name) ? ['parameter']
 		: local ? ['variable', ...local.keyword === 'mutable' ? ['mutable'] : local.keyword === 'for' ? [] : ['readonly']]
 		: entry ? entryToken(entry) : name === 'logger' && scope.method ? ['variable', 'readonly']
-		: type ? ['type', ...isInside(type.file, root) ? ['defaultLibrary'] : []] : undefined;
+		: type ? typeToken(type, root) : undefined;
+}
+
+function typeToken(type: StrictType, root: string): string[] {
+	return ['type', ...isInside(type.file, root) ? ['defaultLibrary'] : []];
 }
 
 function entryToken(entry: Entry): string[] {

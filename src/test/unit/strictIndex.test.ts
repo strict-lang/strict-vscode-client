@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import { semanticTokens } from '../../insightModel';
+import { definitionAt } from '../../navigationModel';
 import { callBefore, chainBefore, isTrait, membersOf, parseType, resolve, scopeAt } from '../../strictIndex';
 
 export const number = parseType('C:/Strict/Number.strict', [
@@ -124,6 +126,35 @@ suite('strict index', () => {
 		const computed = ['Next Number', '\tnext(add = 1) = 1', '\tnext'];
 		const owning = parseType('C:/Code/Computed.strict', computed.join('\n'));
 		assert.strictEqual(scopeAt([owning], owning, computed, 2).locals.has('next'), false);
+	});
+
+	test('a number or unknown value plus a text is a text, a choice between an error and a value is the value', () => {
+		const error = parseType('C:/Strict/Error.strict', 'has name Text');
+		const lines = ['constant Missing = Error("Missing")', 'Read(count Number) Number', '\tcount'];
+		const reading = parseType('C:/Code/Reading.strict', lines.join('\n'));
+		const scope = scopeAt([reading, error, ...types], reading, lines, 2);
+		const typeOf = (expression: string) => resolve(expression, scope)?.type.name;
+		assert.deepStrictEqual(['count + " s"', '(count * 2).Clamp + "%"', 'count + 1 + " of " + count', 'lost + " s"', 'count + count',
+			'count + (1, 2)'].map(typeOf), ['Text', 'Text', 'Text', 'Text', 'Number', 'List']);
+		assert.deepStrictEqual(['count < 0 then Error("Negative") else "a"', 'count < 0 then Missing else count',
+			'count < 0 then Missing else count < 1 then Error("Low") else "a"', 'count is Error then count else "a"',
+			'count is Error then Missing else lost', 'count < 0 then count else Missing', 'Error("Negative")',
+			'count < 0 then (count) else (1, 2)', 'count < 0 then (count + 1) else 5'].map(typeOf),
+		['Text', 'Number', 'Text', 'Text', 'Error', 'Number', 'Error', 'List', 'Number']);
+	});
+
+	test('a type with its package before it is that type, not a nearer one or a method called like it', () => {
+		const lines = ['has number', 'Level Number', '\tShop(1).Level is 1', '\tnumber', 'Start(level Far/Level) Number', '\tFar/Level(2).height'];
+		const shop = parseType('C:/Code/Near/Shop.strict', lines.join('\n'));
+		const near = parseType('C:/Code/Near/Level.strict', 'has width Number');
+		const far = parseType('C:/Code/Far/Level.strict', 'has height Text');
+		const all = [shop, near, far, ...types];
+		const scope = scopeAt(all, shop, lines, 5);
+		assert.deepStrictEqual(['Far/Level(2)', 'Far/Level', 'level', 'Near/Level(2)', 'Gone/Level(2)'].map((chain) =>
+			resolve(chain, scope)?.type.file), [far, far, far, near, near].map((type) => type.file));
+		assert.strictEqual(resolve('Far/Level(2).height', scope)?.type.name, 'Text');
+		assert.strictEqual(definitionAt({ file: shop.file, text: lines.join('\n') }, all, 5, 6)?.file, far.file);
+		assert.deepStrictEqual(semanticTokens(lines, shop, all).filter((token) => token.line === 5).map((token) => token.type), ['type', 'property']);
 	});
 
 	test('callBefore finds the called chain and the index of the argument being typed', () => {

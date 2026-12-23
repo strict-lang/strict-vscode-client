@@ -141,7 +141,8 @@ export function splitArguments(text: string): string[] {
 	return parts.map((part) => part.trim()).filter(Boolean);
 }
 
-/** `Numbers` and `List(Number)` are lists of Number, `Mutable(Number)` is used as a Number, packages are skipped. */
+/** `Numbers` and `List(Number)` are lists of Number, `Mutable(Number)` is used as a Number, `Frozen/Level` the type in that
+ * package, the nearest one when it is unknown. */
 export function typeNamed(typeText: string, types: StrictType[]): Resolved | undefined {
 	const generic = /^([\w/]+)\((.+)\)$/.exec(typeText);
 	const base = (generic?.[1] ?? typeText).replace(/^.*\//, '');
@@ -149,13 +150,24 @@ export function typeNamed(typeText: string, types: StrictType[]): Resolved | und
 		return typeNamed(generic[2], types);
 	}
 	const named = firstNamed(types);
-	const type = named.get(base);
+	const written = generic?.[1] ?? typeText;
+	const type = written.length > base.length ? packaged(written, base, types) ?? named.get(base) : named.get(base);
 	if (type) {
 		return { type, element: generic?.[2] };
 	}
 	const single = base.endsWith('s') ? named.get(base.slice(0, -1)) : undefined;
 	const list = named.get('List');
 	return single && list ? { type: list, element: single.name } : undefined;
+}
+
+function packaged(written: string, name: string, types: StrictType[]): StrictType | undefined {
+	const ending = `/${written}.strict`.toLowerCase();
+	return types.find((type) => type.name === name && `/${type.file}`.replace(/\\/g, '/').toLowerCase().endsWith(ending));
+}
+
+/** The packages written before a type ending before, `Games/Frozen/` in `Games/Frozen/Level`, else empty. */
+export function packageBefore(before: string): string {
+	return /(?<![\w/.])(?:[A-Z]\w*\/)+$/.exec(before)?.[0] ?? '';
 }
 
 /** The first type of each name, built once for the same array because typeNamed asks thousands of times per file. */
@@ -327,8 +339,11 @@ export function resolve(chain: string, scope: Scope, depth = 0): Resolved | unde
 	}
 	const conditional = splitConditional(expression);
 	if (conditional) {
-		return resolve(conditional.thenBranch, scope, depth + 1) ??
-			(conditional.elseBranch ? resolve(conditional.elseBranch, scope, depth + 1) : undefined);
+		const chosen = resolve(conditional.thenBranch, scope, depth + 1);
+		const isFailed = chosen?.type.name === 'Error' || conditional.condition === `${conditional.thenBranch.trim()} is Error`;
+		const isOneOfList = chosen?.element === undefined && conditional.thenBranch.startsWith('(');
+		const other = conditional.elseBranch && (!chosen || isFailed || isOneOfList) ? resolve(conditional.elseBranch, scope, depth + 1) : undefined;
+		return other && (!isOneOfList || other.type.name === 'List') ? other : chosen;
 	}
 	for (const words of [['or', 'xor'], ['and']]) {
 		const logical = splitTopLevelWords(expression, words);
@@ -361,8 +376,8 @@ export function resolve(chain: string, scope: Scope, depth = 0): Resolved | unde
 	if (expression.startsWith('-') && !/^-\d/.test(expression)) {
 		return resolve(expression.slice(1), scope, depth + 1);
 	}
-	// The nearest type of that name is used, whatever package is written before it.
-	const segments = splitChain(expression.replace(/^(?:[A-Z]\w*\/)+(?=[A-Z])/, ''));
+	const packages = /^(?:[A-Z]\w*\/)+(?=[A-Z])/.exec(expression)?.[0] ?? '';
+	const segments = splitChain(expression.slice(packages.length));
 	if (segments[0] === 'outer') {
 		const type = scope.loops.length === 0 ? typeNamed(called(segments[1] ?? '').name, scope.types)?.type : undefined;
 		if (type) {
@@ -372,7 +387,7 @@ export function resolve(chain: string, scope: Scope, depth = 0): Resolved | unde
 		const outer = { ...scope, loops: scope.loops.slice(0, -1) };
 		return resolve(segments.slice(1).join('.') || 'value', outer, depth + 1);
 	}
-	let current = resolveFirst(segments[0], scope, depth);
+	let current = packages ? packagedFirst(packages, segments[0], scope) : resolveFirst(segments[0], scope, depth);
 	for (const segment of segments.slice(1)) {
 		const { name, calls } = called(segment);
 		const entry = current && calledEntry(membersOf(current, scope.types), name, calls);
@@ -470,7 +485,7 @@ function scanTopLevel(text: string, visit: (index: number, character: string) =>
 	}
 }
 
-function splitConditional(text: string): { thenBranch: string; elseBranch?: string } | undefined {
+function splitConditional(text: string): { condition: string; thenBranch: string; elseBranch?: string } | undefined {
 	let thenStart = -1;
 	let nested = 0;
 	let elseStart = -1;
@@ -494,6 +509,7 @@ function splitConditional(text: string): { thenBranch: string; elseBranch?: stri
 		return false;
 	});
 	return thenStart >= 0 ? {
+		condition: text.slice(0, thenStart - 5).trim(),
 		thenBranch: text.slice(thenStart, elseStart < 0 ? text.length : elseStart),
 		elseBranch: elseStart >= 0 ? text.slice(elseStart + 5) : undefined
 	} : undefined;
@@ -584,6 +600,11 @@ function splitConversion(text: string): string | undefined {
 function binaryResult(operator: string, left: Resolved | undefined, right: () => Resolved | undefined, types: StrictType[]):
 	Resolved | undefined {
 	const methods = left ? operators(left, operator, types) : [];
+	const added = operator === '+' && left?.type.name !== 'Text' && left?.type.name !== 'List' ? right() : undefined;
+	if (added && ['Text', 'List'].includes(added.type.name) &&
+		!methods.some((method) => typeNamed(method.parameters[0]?.type ?? '', types)?.type === added.type)) {
+		return instance(added);
+	}
 	if (methods.length > 0) {
 		const other = methods.length > 1 ? right() : undefined;
 		return returned(methods.find((method) => typeNamed(method.parameters[0]?.type ?? '', types)?.type === other?.type) ??
@@ -686,6 +707,12 @@ function resolveFirst(segment: string, scope: Scope, depth: number): Resolved | 
 		explicitType(argument) === argument && typeNamed(argument, scope.types)) ? calls[0] : undefined;
 	return type && (calls.length === 0 ? { ...type, isType: true } : elementAfter({ ...type, element: given, isType: false },
 		calls.slice(1), scope.types));
+}
+
+function packagedFirst(packages: string, segment: string, scope: Scope): Resolved | undefined {
+	const { name, calls } = called(segment);
+	const type = typeNamed(packages + name, scope.types);
+	return type && (calls.length === 0 ? { ...type, isType: true } : elementAfter(type, calls.slice(1), scope.types));
 }
 
 function instance(resolved: Resolved | undefined): Resolved | undefined {
@@ -803,7 +830,7 @@ export function chainBefore(text: string): string {
 		depth += character === ')' ? 1 : character === '(' ? -1 : 0;
 		index--;
 	}
-	return text.slice(index);
+	return packageBefore(text.slice(0, index)) + text.slice(index);
 }
 
 /** The innermost call around the end of text with the index of the argument written there. */
@@ -840,11 +867,13 @@ export function strictFiles(folder: string): string[] {
 		: entry.name.endsWith('.strict') ? [path.join(folder, entry.name)] : []);
 }
 
-/** strictFiles in the same order without blocking the editor meanwhile. */
-export async function strictFilesAsync(folder: string): Promise<string[]> {
+/** strictFiles in the same order without blocking the editor meanwhile and without looking into ignored folders (normalized),
+ * data next to a program can be a hundred thousand folders. */
+export async function strictFilesAsync(folder: string, ignored = new Set<string>()): Promise<string[]> {
 	const entries = await fs.promises.readdir(folder, { withFileTypes: true }).catch(() => []);
 	return (await Promise.all(entries.map(async (entry) => entry.isDirectory()
-		? isSkipped(entry.name) ? [] : strictFilesAsync(path.join(folder, entry.name))
+		? isSkipped(entry.name) || ignored.has(normalizeFsPath(path.join(folder, entry.name))) ? []
+			: strictFilesAsync(path.join(folder, entry.name), ignored)
 		: entry.name.endsWith('.strict') ? [path.join(folder, entry.name)] : []))).flat();
 }
 
