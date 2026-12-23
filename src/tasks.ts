@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { projectFolder, rootArgument, strictPath } from './paths';
 import { discoverStrictTests, DiscoveredMethod } from './scrunchDiscover';
-import { strictFiles } from './strictIndex';
+import { strictFilesAsync } from './strictIndex';
 
 /** `strict` task: runs the Run method of file, or command (test, check, build, update) on a file or folder. */
 export type StrictTask = { type: string; file: string; command?: string; args?: string[] };
@@ -26,12 +26,13 @@ export function taskCommand(task: StrictTask, folder: string, workspaceFolders: 
 }
 
 /** Test and check the folder, build the current file and run every program that needs no arguments. */
-export function detectedTasks(folder: string, current?: string): StrictTask[] {
+export async function detectedTasks(folder: string, current?: string): Promise<StrictTask[]> {
 	const relative = current?.endsWith('.strict') ? path.relative(folder, current) : '..';
+	const programs = await Promise.all((await strictFilesAsync(folder)).map(async (file) =>
+		runMethods(await fs.promises.readFile(file, 'utf8').catch(() => '')).some((method) => method.runnable) ? [file] : []));
 	return [{ type: 'strict', command: 'test', file: '.' }, { type: 'strict', command: 'check', file: '.' },
 		...(relative.startsWith('..') || path.isAbsolute(relative) ? [] : [{ type: 'strict', command: 'build', file: relative }]),
-		...strictFiles(folder).filter((file) => runMethods(fs.readFileSync(file, 'utf8')).some((method) => method.runnable))
-			.map((file) => ({ type: 'strict', file: path.relative(folder, file) }))];
+		...programs.flat().map((file) => ({ type: 'strict', file: path.relative(folder, file) }))];
 }
 
 export function runTargets(target: string): string[] {

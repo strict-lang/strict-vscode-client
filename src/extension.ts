@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { registerCodeActionProvider } from './codeActions';
 import { registerRunLenses } from './codeLens';
-import { afterTyping, DecorationController, registerDecorationLifecycle, showResultCommand } from './decorations';
+import { afterTyping, DecorationController, readSettings, registerDecorationLifecycle, showResultCommand } from './decorations';
 import { DiagnosticHighlighter, polishDiagnostic } from './diagnostics';
 import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
@@ -19,6 +19,7 @@ import {
 import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath, usesSource } from './scrunchCache';
 import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDiscover';
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
+import { inSlices } from './slices';
 import { detectedTasks, nativeGame, runTargets, StrictTask, taskCommand } from './tasks';
 
 const notFound = `${strictNotFound} (restart VS Code after changing PATH), or set strict.root`;
@@ -52,9 +53,9 @@ export function activate(context: vscode.ExtensionContext):
 				: undefined
 		}),
 		vscode.tasks.registerTaskProvider('strict', {
-			provideTasks: () => strictRoot() ? (vscode.workspace.workspaceFolders ?? []).flatMap((folder) =>
-				detectedTasks(folder.uri.fsPath, vscode.window.activeTextEditor?.document.fileName).flatMap((definition) =>
-					runTask(definition, folder) ?? [])) : [],
+			provideTasks: async () => strictRoot() ? (await Promise.all((vscode.workspace.workspaceFolders ?? []).map(async (folder) =>
+				(await detectedTasks(folder.uri.fsPath, vscode.window.activeTextEditor?.document.fileName)).flatMap((definition) =>
+					runTask(definition, folder) ?? [])))).flat() : [],
 			resolveTask: (task) => runTask(task.definition, task.scope)
 		}),
 		vscode.commands.registerCommand('strict-vscode-client.runFile', (uri?: vscode.Uri) => runFile(uri, [])),
@@ -84,6 +85,7 @@ export function activate(context: vscode.ExtensionContext):
 			if (event.affectsConfiguration('strict.root')) {
 				void scrunch.discoverWorkspace();
 			} else if (event.affectsConfiguration('strict.slowTestMilliseconds')) {
+				readSettings();
 				scrunch.republish();
 			}
 		}),
@@ -280,26 +282,40 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		const failed = new Map(root ? await Promise.all([...projects].map(async (project) =>
 			[project, await this.failedStamp(root, project)] as const)) : []);
 		const stamps = new Map<string, string>();
-		const stale = automatic.filter((file) => {
-			if (!root) { return true; }
-			let saved = this.cache[file];
-			const stamp = cachedInputs(file, projectOf(file), path.join(root, compilerFile), stamps);
-			if (stamp && (!saved || saved.stamp !== stamp)) {
-				saved = this.cache[file] = { stamp, run: { exitCode: 0, output: `All tests passed in ${file}\n`, durationMs: 0 } };
-				this.saveCache();
+		const stale: string[] = [];
+		let known = revision;
+		await inSlices(automatic, (file) => {
+			if (known !== this.revision) {
+				known = this.revision;
+				stamps.clear();
 			}
-			if (!saved || saved.stamp !== (saved.run.exitCode === 0 ? stamp : revision === this.revision && failed.get(projectOf(file)))) { return true; }
-			const results = testResults(readText(file), vscode.Uri.file(file).toString(), saved.run).map((result) => ({ ...result, cached: true }));
-			this.outcomes.set(file, results.every((result) => result.state === 1));
-			if (!this.outcomes.get(file)) {
-				this.retests.add(file);
+			if (this.files.has(file) && !(root && this.showStored(file, root, stamps, known === revision ? failed : undefined))) {
+				stale.push(file);
 			}
-			this.scrunch().applyResults(file, results);
-			this.valued.add(file);
-			if (saved.values) { this.scrunch().applyValues(file, saved.values); }
-			return false;
 		});
 		this.enqueue([...new Set(stale.map((file) => path.dirname(file))), ...stale]);
+	}
+
+	/** Shows the stored result of file when nothing it was tested with changed since, stamps are the files read for it. */
+	private showStored(file: string, root: string, stamps: Map<string, string>, failed: Map<string, string> | undefined): boolean {
+		let saved = this.cache[file];
+		const stamp = cachedInputs(file, projectOf(file), path.join(root, compilerFile), stamps);
+		if (stamp && (!saved || saved.stamp !== stamp)) {
+			saved = this.cache[file] = { stamp, run: { exitCode: 0, output: `All tests passed in ${file}\n`, durationMs: 0 } };
+			this.saveCache();
+		}
+		if (!saved || !saved.stamp || saved.stamp !== (saved.run.exitCode === 0 ? stamp : failed?.get(projectOf(file)))) {
+			return false;
+		}
+		const results = testResults(readText(file), vscode.Uri.file(file).toString(), saved.run).map((result) => ({ ...result, cached: true }));
+		this.outcomes.set(file, results.every((result) => result.state === 1));
+		if (!this.outcomes.get(file)) {
+			this.retests.add(file);
+		}
+		this.scrunch().applyResults(file, results);
+		this.valued.add(file);
+		if (saved.values) { this.scrunch().applyValues(file, saved.values); }
+		return true;
 	}
 
 	private isOnDemand(file: string): boolean {

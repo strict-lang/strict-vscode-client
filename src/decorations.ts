@@ -198,8 +198,16 @@ function coverageHover(uri: Uri, mark: LineCoverageMark): MarkdownString {
 	return hover;
 }
 
+let slowMs: number | undefined;
+
+/** strict.slowTestMilliseconds, kept until readSettings: reading it for each test took longer than showing them. */
 export function slowTestMilliseconds(): number {
-	return workspace.getConfiguration('strict').get<number>('slowTestMilliseconds', 20);
+	return slowMs ??= workspace.getConfiguration('strict').get<number>('slowTestMilliseconds', 20);
+}
+
+/** A setting changed. */
+export function readSettings(): void {
+	slowMs = undefined;
 }
 
 /** A failure or slowdown after line, else a small faint hint: the time of a method's tests or how often line ran. */

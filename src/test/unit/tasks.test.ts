@@ -71,7 +71,7 @@ suite('tasks', () => {
 		assert.deepStrictEqual(runMethods(source).map((method) => [method.lineNumber, method.runnable]), [[3, false]]);
 	});
 
-	test('detectedTasks test and check the folder, build the current file and run every program without arguments', () => {
+	test('detectedTasks test and check the folder, build the current file and run every program without arguments', async () => {
 		const write = (file: string, lines: string[]) => {
 			fs.mkdirSync(path.dirname(path.join(tempRoot, file)), { recursive: true });
 			fs.writeFileSync(path.join(tempRoot, file), lines.join('\n'));
@@ -80,10 +80,10 @@ suite('tasks', () => {
 		write('Sum.strict', ['Run(numbers)', '\tlogger.Log(numbers.Sum)']);
 		write('Tested.strict', ['Run', '\t5 is 5', '\tlogger.Log(5)']);
 		write(path.join('Shapes', 'Square.strict'), ['Run', '\tlogger.Log(4)']);
-		const names = detectedTasks(tempRoot, path.join(tempRoot, 'Sum.strict')).map((task) => [task.command, task.file]);
+		const names = (await detectedTasks(tempRoot, path.join(tempRoot, 'Sum.strict'))).map((task) => [task.command, task.file]);
 		assert.deepStrictEqual(names.sort(), [[undefined, 'Hello.strict'], [undefined, path.join('Shapes', 'Square.strict')],
 			['build', 'Sum.strict'], ['check', '.'], ['test', '.']].sort());
-		assert.ok(!detectedTasks(tempRoot, path.join(os.tmpdir(), 'Other.strict')).some((task) => task.command === 'build'));
+		assert.ok(!(await detectedTasks(tempRoot, path.join(os.tmpdir(), 'Other.strict'))).some((task) => task.command === 'build'));
 	});
 
 	test('executables strict swaps beside a source are hidden like the executable itself', () => {

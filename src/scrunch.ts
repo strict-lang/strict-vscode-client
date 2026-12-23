@@ -50,6 +50,7 @@ import {
 	TimingHistory,
 	visibleMethods
 } from './scrunchModel';
+import { inSlices } from './slices';
 import {
 	formatDuration,
 	formatErrorSummary,
@@ -87,6 +88,10 @@ export class ScrunchController implements Disposable {
 	private publishTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Fingerprints of the results each file was last published with, only changed files are published again. */
 	private readonly published = new Map<string, string>();
+	/** Whether the next publish shows all files again. */
+	private isNewResult = false;
+	/** The running publish, the next one waits for it. */
+	private publishing = Promise.resolve();
 	/** What git ignores per workspace folder (uri), a file counts for the innermost folder holding it. */
 	private ignored = new Map<string, Set<string>>();
 	private userRunDepth = 0;
@@ -170,7 +175,7 @@ export class ScrunchController implements Disposable {
 		this.updateStatus();
 		if (this.busyFiles === 0) {
 			// once idle all types go into the newest result: the Testing summary counts only it, VS Code keeps only 128
-			this.published.clear();
+			this.isNewResult = true;
 			this.queuePublish();
 		}
 	}
@@ -202,7 +207,7 @@ export class ScrunchController implements Disposable {
 
 	/** Publishes everything again, for example after strict.slowTestMilliseconds changed. */
 	public republish(): void {
-		this.published.clear();
+		this.isNewResult = true;
 		this.queuePublish();
 	}
 
@@ -274,7 +279,9 @@ export class ScrunchController implements Disposable {
 			void this.memento.update(timingsKey, this.timings);
 		}, 30000);
 		byLine.set(line, { ...timed, lineNumber: line, uri: uri.toString() });
-		this.ensureMethodItem(uri, method);
+		if (!this.findFileItem(uri)?.children.get(methodId(uri, method.header))) {
+			this.ensureMethodItem(uri, method);
+		}
 		if (this.userRunDepth === 0) {
 			this.queuePublish();
 		}
@@ -474,49 +481,55 @@ export class ScrunchController implements Disposable {
 			return;
 		}
 		clearTimeout(this.publishTimer);
-		this.publishTimer = setTimeout(() => afterTyping('publish', () => this.publishAll()), this.busyFiles > 0 ? 3000 : 40);
+		this.publishTimer = setTimeout(() => afterTyping('publish', () => {
+			this.publishing = this.publishing.catch(() => undefined).then(() => this.publishAll());
+		}), this.busyFiles > 0 ? 3000 : 40);
 	}
 
 	/** The results of the visible files, all only once Strict is idle: each publish is a new entry in Test Results, every few
 	 * seconds one for files nobody looks at made it flicker. Only the output of the visible files goes into it. */
-	private publishAll(): void {
+	private async publishAll(): Promise<void> {
 		this.publishTimer = undefined;
-		this.updateStatus();
-		for (const key of this.methods.keys()) {
-			this.refreshCoverage(Uri.file(key));
+		if (this.isNewResult) {
+			this.isNewResult = false;
+			this.published.clear();
 		}
+		this.updateStatus();
+		await inSlices([...this.methods.keys()], (key) => this.refreshCoverage(Uri.file(key)));
 		const request = new TestRunRequest(undefined, undefined, undefined, false, true);
 		// One run: VS Code gives every item of a result a state per run, a run per type made each full publish cost 250 MB
 		let run: TestRun | undefined;
 		const printed = new Set<string>();
 		const shown = new Set(window.visibleTextEditors.map((editor) => keyOf(editor.document.uri)));
-		for (const key of this.methods.keys()) {
+		await inSlices([...this.methods.keys()], (key) => {
 			const fileItem = this.findFileItem(Uri.file(key));
 			const fingerprint = this.fingerprint(key);
 			if (!fileItem?.uri || !this.results.get(key)?.size || this.published.get(key) === fingerprint ||
 				this.busyFiles > 0 && !shown.has(key)) {
-				continue;
+				return;
 			}
 			this.published.set(key, fingerprint);
-			const uri = fileItem.uri;
 			run ??= this.controller.createTestRun(request, 'SCrunch', false);
-			this.dropUnknownMethods(uri, fileItem);
-			const byLine = this.results.get(key) ?? new Map();
-			const discovered = this.methods.get(key) ?? [];
-			const visible = visibleMethods(discovered);
-			const grouped = groupByMethod(byLine, discovered);
-			for (const method of visible) {
-				const summary = grouped.get(method.header);
-				if (summary) {
-					this.publishMethod(run, uri, this.ensureMethodItem(uri, method), method, summary, shown.has(key) ? printed : undefined);
-				}
-			}
-			const time = this.processTimes.get(key);
-			if (time && time.processMs - time.testsMs >= 100 && shown.has(key)) {
-				run.appendOutput(`${fileItem.label}: strict test took ${formatDuration(time.processMs)}, its tests ${formatDuration(time.testsMs)}\r\n`);
+			this.publishFile(run, key, fileItem, shown.has(key) ? printed : undefined);
+		});
+		run?.end();
+	}
+
+	private publishFile(run: TestRun, key: string, fileItem: TestItem, printed?: Set<string>): void {
+		const uri = fileItem.uri!;
+		this.dropUnknownMethods(uri, fileItem);
+		const discovered = this.methods.get(key) ?? [];
+		const grouped = groupByMethod(this.results.get(key) ?? new Map(), discovered);
+		for (const method of visibleMethods(discovered)) {
+			const summary = grouped.get(method.header);
+			if (summary) {
+				this.publishMethod(run, uri, this.ensureMethodItem(uri, method), method, summary, printed);
 			}
 		}
-		run?.end();
+		const time = this.processTimes.get(key);
+		if (time && time.processMs - time.testsMs >= 100 && printed) {
+			run.appendOutput(`${fileItem.label}: strict test took ${formatDuration(time.processMs)}, its tests ${formatDuration(time.testsMs)}\r\n`);
+		}
 	}
 
 	private fingerprint(key: string): string {
