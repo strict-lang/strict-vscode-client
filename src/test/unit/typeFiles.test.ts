@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { normalizeFsPath } from '../../paths';
 import { TypeFiles } from '../../typeFiles';
 
 suite('type files', () => {
@@ -34,9 +35,11 @@ suite('type files', () => {
 		const read = fs.readFileSync;
 		const readFolder = fs.readdirSync;
 		const blocked: unknown[] = [];
+		// in VS Code the extension reads other files at the same time
+		const note = (file: unknown) => String(file).startsWith(folder) && blocked.push(file);
 		const real = require('fs');
-		real.readFileSync = (...args: Parameters<typeof read>) => { blocked.push(args[0]); return read(...args); };
-		real.readdirSync = (...args: Parameters<typeof readFolder>) => { blocked.push(args[0]); return readFolder(...args); };
+		real.readFileSync = (...args: Parameters<typeof read>) => { note(args[0]); return read(...args); };
+		real.readdirSync = (...args: Parameters<typeof readFolder>) => { note(args[0]); return readFolder(...args); };
 		try {
 			const loading = files.load();
 			write('First.strict', 'has number\nhas other Text\n');
@@ -82,5 +85,24 @@ suite('type files', () => {
 		write('Second.strict', 'has text\n');
 		await later(62);
 		assert.deepStrictEqual(names(files), ['First number', 'Second text']);
+	});
+
+	test('files git ignores like copied packages are no types, git is asked again only for new files', async () => {
+		fs.mkdirSync(path.join(folder, 'Copies'));
+		write('First.strict', 'has number\n');
+		write(path.join('Copies', 'First.strict'), 'has old Number\n');
+		let asked = 0;
+		const files = new TypeFiles(() => [folder], async () => {
+			asked++;
+			return new Set([normalizeFsPath(path.join(folder, 'Copies'))]);
+		});
+		await files.load();
+		assert.deepStrictEqual(names(files), ['First number']);
+		files.changed(write(path.join('Copies', 'Second.strict'), 'has text\n'));
+		await files.load();
+		assert.deepStrictEqual([names(files), asked], [['First number'], 1]);
+		files.changed(write('Third.strict', 'has text\n'));
+		await files.load();
+		assert.deepStrictEqual([names(files), asked], [['First number', 'Third text'], 2]);
 	});
 });

@@ -1,22 +1,27 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { normalizeFsPath } from './paths';
+import { gitIgnored } from './nativeCompiler';
+import { isIgnoredBy, normalizeFsPath } from './paths';
+import { inSlices } from './slices';
 import { isSkipped, parseType, strictFiles, strictFilesAsync, StrictType } from './strictIndex';
 
 const rescanMs = 30000;
 const filesAtOnce = 50;
 
-/** The parsed types of all .strict files in folders. load scans them without blocking the editor (seconds after a restart of the
+/** The parsed types of all .strict files in folders without the ones git ignores (copied packages, artifacts), like Strict. load scans them without blocking the editor (seconds after a restart of the
  * computer), a file that changed, came or went is updated alone. Folders nobody watches (the Strict folder) are scanned in the
  * background again when the last scan is old. */
 export class TypeFiles {
 	private readonly parsed = new Map<string, { modified: number; type: StrictType }>();
 	private all: StrictType[] | undefined;
 	private scanned = 0;
+	private ignored = new Set<string>();
+	/** A file came that git may ignore. */
+	private hasNew = false;
 	/** Grows with every change of the types. */
 	public revision = 0;
 
-	constructor(private readonly folders: () => string[]) {}
+	constructor(private readonly folders: () => string[], private readonly ignoredIn = gitIgnored) {}
 
 	public types(): StrictType[] {
 		if (!this.all) {
@@ -43,6 +48,7 @@ export class TypeFiles {
 		const key = normalizeFsPath(file);
 		const known = this.all.find((type) => normalizeFsPath(type.file) === key);
 		const type = this.parse(known?.file ?? file, modifiedAt(file));
+		this.hasNew ||= !known;
 		if (type !== known) {
 			const others = this.all.flatMap((other) => other !== known ? [other] : type ? [type] : []);
 			this.all = known || !type ? others : [...others, type];
@@ -55,18 +61,18 @@ export class TypeFiles {
 		this.scanned = Date.now();
 	}
 
-	/** Whether a scan finds file: it is in one of the folders, in no skipped one like obj. */
+	/** Whether a scan finds file: it is in one of the folders, in no skipped one like obj and not ignored by git. */
 	private isListed(file: string): boolean {
 		return this.folders().some((folder) => {
 			const inside = path.relative(folder, file).split(path.sep);
 			return inside[0] !== '..' && !path.isAbsolute(inside[0]) && !inside.slice(0, -1).some(isSkipped);
-		});
+		}) && !isIgnoredBy(file, this.ignored);
 	}
 
 	/** Shows new types only when something changed, other callers cache by the array, and scans again when a file changed meanwhile. */
 	private async rescan(): Promise<void> {
 		const revision = this.revision;
-		const files = this.unique((await Promise.all(this.folders().map(strictFilesAsync))).flat());
+		const files = await this.withoutIgnored(this.unique((await Promise.all(this.folders().map(strictFilesAsync))).flat()));
 		const types: StrictType[] = [];
 		for (let start = 0; start < files.length; start += filesAtOnce) {
 			types.push(...(await Promise.all(files.slice(start, start + filesAtOnce).map(async (file) => {
@@ -82,6 +88,28 @@ export class TypeFiles {
 		if (types.length !== this.all?.length || types.some((type, index) => type !== this.all![index])) {
 			this.show(types);
 		}
+	}
+
+	/** Asks git only when a file is new, a process for every scan would be too much. */
+	private async withoutIgnored(files: string[]): Promise<string[]> {
+		const kept = await this.notIgnored(files);
+		if (!this.hasNew && kept.every((file) => this.parsed.has(file))) {
+			return kept;
+		}
+		this.hasNew = false;
+		const sets = await Promise.all(this.folders().map((folder) => this.ignoredIn(folder).catch(() => new Set<string>())));
+		this.ignored = new Set(sets.flatMap((set) => [...set]));
+		return this.notIgnored(files);
+	}
+
+	private async notIgnored(files: string[]): Promise<string[]> {
+		const kept: string[] = [];
+		await inSlices(files, (file) => {
+			if (!isIgnoredBy(file, this.ignored)) {
+				kept.push(file);
+			}
+		});
+		return kept;
 	}
 
 	private unique(files: string[]): string[] {
