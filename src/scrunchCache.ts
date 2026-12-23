@@ -20,6 +20,30 @@ export class ChangedFiles {
 	}
 }
 
+const pauseMs = 600000;
+
+/** Files whose values took too long: tracing them again after each test would only take the same time again. */
+export class SlowValues {
+	private readonly paused = new Map<string, { until: number; state: string }>();
+
+	constructor(private readonly now: () => number = Date.now) {}
+
+	public add(file: string, compiler: number): void {
+		this.paused.set(file, { until: this.now() + pauseMs, state: stateOf(file, compiler) });
+	}
+
+	/** For 10 minutes, less when file or strict (compiler is its version) changed. */
+	public isPaused(file: string, compiler: number): boolean {
+		const pause = this.paused.get(file);
+		return pause !== undefined && this.now() < pause.until && pause.state === stateOf(file, compiler);
+	}
+}
+
+function stateOf(file: string, compiler: number): string {
+	const stat = fs.statSync(file, { throwIfNoEntry: false });
+	return `${stat?.mtimeMs}:${stat?.size} ${compiler}`;
+}
+
 /** The bytecode cache Strict writes for a source file: obj/Name.strictbinary next to it. */
 export function strictBinaryPath(file: string): string {
 	return path.join(path.dirname(file), 'obj', path.basename(file).replace(/\.strict$/, '.strictbinary'));

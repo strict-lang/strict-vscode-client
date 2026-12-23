@@ -125,6 +125,8 @@ async function connect(folder: string, port: string, tools: string, tests: strin
 	};
 	await send('Runtime.enable');
 	await send('Page.enable');
+	// Values are traced only while the window is in front.
+	await send('Emulation.setFocusEmulationEnabled', { enabled: true });
 	await send('Runtime.addBinding', { name: 'testsExited' });
 	await send('Page.addScriptToEvaluateOnNewDocument', {
 		source: 'window.codeAutomationExit = (code) => testsExited(String(code)); window.codeAutomationLog = () => {};' });

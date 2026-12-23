@@ -7,6 +7,7 @@ import {
 	nextProblem, runProcess, startProcess, stopProcess, testProcesses, testResults, withoutLocation
 } from '../../nativeCompiler';
 import { isIgnoredBy } from '../../paths';
+import { SlowValues } from '../../scrunchCache';
 
 const adder = [
 	'Add(first Number, second Number) Number',
@@ -483,6 +484,27 @@ suite('native compiler', () => {
 		sources.set('Failing.strict', 'has shop Shop');
 		assert.deepStrictEqual(await affectedFiles(['Menu.strict'], sources, (file) => used.get(file)),
 			['Shop.strict', 'Game.strict', 'Failing.strict']);
+	});
+
+	test('values that took too long are left alone for 10 minutes, less when the file or strict changes', () => {
+		const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'strict-slow-')), 'Slow.strict');
+		let now = 0;
+		const slow = new SlowValues(() => now);
+		try {
+			fs.writeFileSync(file, 'has number');
+			assert.strictEqual(slow.isPaused(file, 1), false);
+			slow.add(file, 1);
+			assert.deepStrictEqual([slow.isPaused(file, 1), slow.isPaused(file, 2)], [true, false]);
+			now = 599000;
+			assert.strictEqual(slow.isPaused(file, 1), true);
+			now = 601000;
+			assert.strictEqual(slow.isPaused(file, 1), false);
+			slow.add(file, 1);
+			fs.writeFileSync(file, 'has number\nhas text');
+			assert.strictEqual(slow.isPaused(file, 1), false);
+		} finally {
+			fs.rmSync(path.dirname(file), { recursive: true, force: true });
+		}
 	});
 
 	test('a pull asks once per file which changed and deleted ones it used', async () => {

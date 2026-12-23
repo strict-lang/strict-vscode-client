@@ -193,6 +193,50 @@ suite('editing with the installed strict', function () {
 		}
 	});
 
+	test('values that took too long are not traced again when the file is shown again, only after it changed', async () => {
+		const [used, user] = ['Traced', 'TracedUser'].map((name) => path.join(folder, `${name}.strict`));
+		const source = 'has number\nUsed Number\n\tTracedUser(4).Used is 9\n\tTraced(number).Doubled + 1\n';
+		const usedSource = 'has number\nDoubled Number\n\tTraced(4).Doubled is 8\n\tnumber * 2\n';
+		const spawn = childProcess.spawn;
+		const runs: string[] = [];
+		Object.assign(childProcess, { spawn: (file: string, args: string[], options: childProcess.SpawnOptions) => {
+			if (!/strict(\.exe)?$/.test(file) || !args[1]?.endsWith('TracedUser.strict')) {
+				return spawn(file, args, options);
+			}
+			runs.push(args.includes('values') ? 'values' : 'test');
+			return !args.includes('values') ? spawn(file, args, options) : spawn(process.execPath,
+				['-e', 'console.log("Timed out after 20 s")'], { ...options, env: { ...options.env, ELECTRON_RUN_AS_NODE: '1' } });
+		} });
+		const showAgain = async () => {
+			await open('Adder.strict');
+			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(user));
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+		};
+		const count = (kind: string) => runs.filter((run) => run === kind).length;
+		try {
+			fs.writeFileSync(used, usedSource);
+			fs.writeFileSync(user, source);
+			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(user));
+			await until('The values', () => count('values') > 0, () => runs);
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+			const [tests, values] = [count('test'), count('values')];
+			fs.writeFileSync(used, `${usedSource}Tripled Number\n\tTraced(4).Tripled is 12\n\tnumber * 3\n`);
+			await until('The next test', () => count('test') > tests, () => runs);
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+			await showAgain();
+			assert.strictEqual(count('values'), values, runs.join(' '));
+			fs.writeFileSync(user, source + 'Plain Number\n\tTracedUser(4).Plain is 4\n\tnumber\n');
+			await until('The test of the change', () => count('test') > tests + 1, () => runs);
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+			await showAgain();
+			await until('The values after a change of the file', () => count('values') > values, () => runs);
+		} finally {
+			Object.assign(childProcess, { spawn });
+			fs.rmSync(user);
+			fs.rmSync(used);
+		}
+	});
+
 	test('types using a deleted one of another folder fail', async () => {
 		for (const name of ['Lent', 'Lender']) {
 			fs.mkdirSync(path.join(folder, name), { recursive: true });

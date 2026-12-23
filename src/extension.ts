@@ -19,7 +19,7 @@ import {
 import {
 	compilerFile, findStrictRoot, normalizeFsPath, projectFolder, resolveIn, rootArgument, strictNotFound, strictPath, strictRoots
 } from './paths';
-import { cachedInputs, failedInputs, isStrictBinaryPath, strictBinaryPath, usesSource } from './scrunchCache';
+import { cachedInputs, failedInputs, isStrictBinaryPath, SlowValues, strictBinaryPath, usesSource } from './scrunchCache';
 import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDiscover';
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
 import { atMostEvery, inSlices, manyAtOnce } from './slices';
@@ -286,6 +286,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private readonly withLines = new Set<string>();
 	/** Files whose values were asked for since their last test. */
 	private readonly valued = new Set<string>();
+	private readonly slowValues = new SlowValues();
 	private running = 0;
 	/** The folder `strict check` runs for, one at a time beside the tests. */
 	private checking: string | undefined;
@@ -734,7 +735,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		if (!vscode.window.state.focused) { return; }
 		for (const file of new Set(vscode.window.visibleTextEditors.map((editor) => editor.document.uri.fsPath))) {
 			const isTesting = this.queue.has(file) || this.aborts.has(file);
-			if (root && !this.holds && this.files.has(file) && !this.valued.has(file) && !isTesting) {
+			if (root && !this.holds && this.files.has(file) && !this.valued.has(file) && !isTesting &&
+				!this.slowValues.isPaused(file, compiler.version)) {
 				this.valued.add(file);
 				void this.values(root, file);
 			}
@@ -744,7 +746,12 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 // Trace visible files separately with a 20 s timeout. Older runs can overwrite newer values.
 	private async values(root: string, file: string): Promise<void> {
 		const project = projectOf(file);
+		const version = compiler.version;
 		const result = await runValues(root, strictPath(project, file), rootArgument(project, root), project);
+		if (/Timed out after \d+ s$/.test(result.output.trim())) {
+			this.slowValues.add(file, version);
+			output.appendLine(`${file}: its values take too long to show, next try in 10 minutes or when it or strict changes`);
+		}
 		if (this.valued.has(file)) {
 			const values = lineValues(result.output, project);
 			this.scrunch().applyValues(file, values);
