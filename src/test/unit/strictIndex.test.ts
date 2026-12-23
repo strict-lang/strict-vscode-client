@@ -143,6 +143,16 @@ suite('strict index', () => {
 		['Text', 'Number', 'Text', 'Text', 'Error', 'Number', 'Error', 'List', 'Number']);
 	});
 
+	test('a value taken by its key has the type get returns, a list its element', () => {
+		const json = parseType('C:/Strict/Json/Json.strict', ['has text', 'get(key Text) Json', '\tvalue', 'Elements Jsons', '\t(value, value)',
+			'Name Text', '\ttext'].join('\n'));
+		const lines = ['has json', 'Read Text', '\tjson("name").Name'];
+		const reading = parseType('C:/Code/Reading.strict', lines.join('\n'));
+		const scope = scopeAt([reading, json, ...types], reading, lines, 2);
+		assert.deepStrictEqual(['json("name")', 'json("name").Name', 'json("a")("b").Name', 'Json("{}")("a").Elements(1)("b")', 'json.Elements(0)',
+			'json.Name("a")'].map((chain) => resolve(chain, scope)?.type.name), ['Json', 'Text', 'Text', 'Json', 'Json', 'Character']);
+	});
+
 	test('a type with its package before it is that type, not a nearer one or a method called like it', () => {
 		const lines = ['has number', 'Level Number', '\tShop(1).Level is 1', '\tnumber', 'Start(level Far/Level) Number', '\tFar/Level(2).height'];
 		const shop = parseType('C:/Code/Near/Shop.strict', lines.join('\n'));

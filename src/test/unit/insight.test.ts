@@ -67,6 +67,18 @@ suite('insight', () => {
 		]);
 	});
 
+	test('names passed to a call have the colour of the member or parameter they set, also in the next lines of the call', () => {
+		const racer = parseType('C:/Code/Racer.strict', ['has level Number', 'mutable count = 1', 'Race(speed = 1) Racer', '\tvalue'].join('\n'));
+		const lines = ['has other Number', 'constant Fast = Racer(3, count = 2)', 'Start Racer', '\tspeed = 5',
+			'\tfast = Racer(other).Race(speed = speed)', '\tRacer(4,', '\t\tcount = 5)'];
+		const track = parseType('C:/Code/Track.strict', lines.join('\n'));
+		const tokens = semanticTokens(lines, track, [track, racer, ...all]).filter((token) =>
+			/^\w+ = /.test(lines[token.line].slice(token.character)));
+		assert.deepStrictEqual(tokens.map((token) => `${token.line}:${/^\w+/.exec(lines[token.line].slice(token.character))![0]} ${
+			[token.type, ...token.modifiers].join('.')}`), ['1:Fast enumMember', '1:count property.mutable', '3:speed variable.readonly',
+			'4:fast variable.readonly', '4:speed parameter', '6:count property.mutable']);
+	});
+
 	test('calledMethods prefer an own method named like a type, a last line before the final newline expects the return type', () => {
 		const lines = ['has numbers', 'Error(line Numbers) Number', '\tFit((1)).Error((1)) is 1', '\tline.Sum', ''];
 		const fit = parseType('C:/Code/Fit.strict', lines.join('\n'));

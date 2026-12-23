@@ -435,9 +435,12 @@ function entryResolved(entry: Entry, receiver: Resolved, calls: string[], types:
 }
 
 function elementAfter(resolved: Resolved | undefined, indices: string[], types: StrictType[]): Resolved | undefined {
-	return indices.reduce((current: Resolved | undefined) => current?.element
-		? typeNamed(current.type.name === 'Dictionary' ? splitArguments(current.element)[1] ?? '' : current.element, types)
-		: iterated(current, types), resolved);
+	return indices.reduce((current: Resolved | undefined) => {
+		const get = current?.element ? undefined : current?.type.methods.find((method) => method.name === 'get' && method.returns !== 'Generic');
+		return get ? typeNamed(get.returns, types) : current?.element
+			? typeNamed(current.type.name === 'Dictionary' ? splitArguments(current.element)[1] ?? '' : current.element, types)
+			: iterated(current, types);
+	}, resolved);
 }
 
 export function memberResolved(member: StrictMember, own: StrictType, types: StrictType[], depth = 0): Resolved | undefined {

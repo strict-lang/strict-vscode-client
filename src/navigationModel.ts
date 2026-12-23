@@ -15,7 +15,7 @@ export type NativeLocation = { file: string; line: number; preview?: string };
 export type Hit = { file: string; line: number; character: number; word: string; method?: StrictMethod; isTest: boolean };
 export type Edit = { file: string; line: number; character: number; length: number; text: string };
 /** `isOuter` for `outer.Marker`, the type Marker also next to a method called like it. */
-type Word = { character: number; word: string; dotted: boolean; isOuter: boolean };
+export type Word = { character: number; word: string; dotted: boolean; isOuter: boolean };
 
 const anyWord = '[A-Za-z_]\\w*';
 const reserved = new Set([...keywords, 'has', 'value', 'index', 'logger', 'true', 'false']);
@@ -144,7 +144,7 @@ export function passedAt(source: Source, types: StrictType[], line: number, char
 }
 
 /** What word names in `Tower(1, kills = 3)`: the member of the called type or the parameter of the called method. */
-function argumentAt(lines: string[], line: number, word: Word, scope: Scope): Entry | undefined {
+export function argumentAt(lines: string[], line: number, word: Word, scope: Scope): Entry | undefined {
 	if (word.dotted || !/^ = /.test(lines[line].slice(word.character + word.word.length))) {
 		return undefined;
 	}
