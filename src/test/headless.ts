@@ -1,5 +1,6 @@
-// VS Code without a window: its server, extension host included, below normal priority, shown by a headless Chrome or Edge.
-import { ChildProcess, execFileSync } from 'child_process';
+// VS Code without a window: its server, extension host included, below normal priority, shown by one headless Chrome for all.
+// Never Edge: loading it crashed Windows itself on the build server.
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { format } from 'util';
@@ -9,8 +10,7 @@ const release = `server-${process.platform}-${process.arch}-web`;
 const downloads = path.resolve('obj', 'vscode-server');
 const server = path.join(downloads, `vscode-${release}`);
 const browsers = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-	'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium',
-	'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
+	'/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
 const settings = `{ "telemetry.telemetryLevel": "off", "workbench.startupEditor": "none", "chat.disableAIFeatures": true,
 	"extensions.autoUpdate": false, "update.mode": "none", "workbench.secondarySideBar.defaultVisibility": "hidden" }`;
 
@@ -45,63 +45,101 @@ async function install(): Promise<void> {
 	fs.rmSync(archive);
 }
 
-/** Opens folder with this extension, keeping state in data, and runs tests (a file in out) in it when given. */
-export async function openEditor(folder: string, data: string, tests?: string, moreSettings = {},
-	environment: Record<string, string> = {}): Promise<Editor> {
-	await install();
-	const browser = browsers.find((file) => file && fs.existsSync(file));
-	if (!browser) {
-		throw new Error('Chrome or Edge not found, set CHROME_PATH');
-	}
-	const machine = path.join(data, 'data', 'Machine');
-	fs.mkdirSync(machine, { recursive: true });
-	fs.writeFileSync(path.join(machine, 'settings.json'), JSON.stringify({ ...JSON.parse(settings), ...moreSettings }));
-	const children: ChildProcess[] = [];
-	const start = (file: string, args: string[], ready: RegExp) => new Promise<string>((resolve, reject) => {
-		const child = startProcess(file, args, process.cwd(), environment);
-		children.push(child);
+type Browser = { socket: string; kill: () => void };
+/** The only browser of this process, every editor has a window in it, the last one closed ends it. */
+let shared: Promise<Browser> | undefined;
+let windows = 0;
+
+/** Starts file and waits until it printed ready, kill ends it with everything it started. */
+async function launch(file: string, args: string[], ready: RegExp, environment: Record<string, string> = {}):
+	Promise<{ found: string; pid: number; kill: () => void }> {
+	const child = startProcess(file, args, process.cwd(), environment);
+	const kill = () => {
+		if (child.exitCode !== null || !child.pid) {
+			return;
+		}
+		try {
+			if (process.platform === 'win32') {
+				execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
+			} else {
+				process.kill(-child.pid);
+			}
+		} catch {
+			// it ended meanwhile
+		}
+	};
+	const found = await new Promise<string>((resolve, reject) => {
 		let printed = '';
 		const read = (text: Buffer) => {
 			printed = (printed + text).slice(-10000);
-			const found = ready.exec(printed);
-			if (found) { resolve(found[1]); }
+			const match = ready.exec(printed);
+			if (match) { resolve(match[1]); }
 		};
 		child.stdout!.on('data', read);
 		child.stderr!.on('data', read);
 		child.on('error', reject).on('close', (code) => reject(new Error(`${file} ended with ${code}\n${printed}`)));
 	});
-	const kill = () => children.filter((child) => child.exitCode === null && child.pid).forEach((child) => {
-		try {
-			if (process.platform === 'win32') {
-				execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
-			} else {
-				process.kill(-child.pid!);
-			}
-		} catch {
-			// it ended meanwhile
+	return { found, pid: child.pid!, kill };
+}
+
+async function openBrowser(data: string): Promise<Browser> {
+	const browser = browsers.find((file) => file && fs.existsSync(file));
+	if (!browser) {
+		throw new Error('Chrome not found, set CHROME_PATH');
+	}
+	const { found, kill } = await launch(browser, ['--headless=new', '--mute-audio', '--no-first-run', '--disable-gpu',
+		'--window-size=1600,1200', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+		'--disable-backgrounding-occluded-windows', `--user-data-dir=${path.resolve(data, 'browser')}`, '--remote-debugging-port=0',
+		'about:blank'], /DevTools listening on (ws:\/\/\S+)/);
+	return { socket: found, kill };
+}
+
+/** Address of a new window in the browser. */
+async function openWindow(browser: string): Promise<string> {
+	const socket = new WebSocket(browser);
+	await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+	const created = new Promise<any>((resolve) => socket.onmessage = (event) => resolve(JSON.parse(String(event.data))));
+	socket.send(JSON.stringify({ id: 1, method: 'Target.createTarget', params: { url: 'about:blank', newWindow: true } }));
+	const { result, error } = await created;
+	socket.close();
+	if (!result) {
+		throw new Error(`Chrome opened no window: ${JSON.stringify(error)}`);
+	}
+	return browser.replace(/\/devtools\/.*/, `/devtools/page/${result.targetId}`);
+}
+
+/** Opens folder with this extension, keeping state in data, and runs tests (a file in out) in it when given. */
+export async function openEditor(folder: string, data: string, tests?: string, moreSettings = {},
+	environment: Record<string, string> = {}): Promise<Editor> {
+	await install();
+	const machine = path.join(data, 'data', 'Machine');
+	fs.mkdirSync(machine, { recursive: true });
+	fs.writeFileSync(path.join(machine, 'settings.json'), JSON.stringify({ ...JSON.parse(settings), ...moreSettings }));
+	windows++;
+	const browser = shared ??= openBrowser(data);
+	const starting = launch(path.join(server, process.platform === 'win32' ? 'node.exe' : 'node'), [path.join(server, 'out', 'server-main.js'),
+		'--host', '127.0.0.1', '--port', '0', '--without-connection-token', '--accept-server-license-terms',
+		'--disable-workspace-trust', '--enable-smoke-test-driver', '--telemetry-level', 'off', '--server-data-dir', path.resolve(data),
+		'--reconnection-grace-time', '2'], /available at http:\/\/[^:]+:(\d+)/, environment);
+	const kill = async () => {
+		await starting.then((started) => started.kill(), () => undefined);
+		if (--windows === 0) {
+			shared = undefined;
+			await browser.then((started) => started.kill(), () => undefined);
 		}
-	});
+	};
 	try {
-		const [port, tools] = await Promise.all([
-			start(path.join(server, process.platform === 'win32' ? 'node.exe' : 'node'), [path.join(server, 'out', 'server-main.js'),
-				'--host', '127.0.0.1', '--port', '0', '--without-connection-token', '--accept-server-license-terms',
-				'--disable-workspace-trust', '--enable-smoke-test-driver', '--telemetry-level', 'off', '--server-data-dir', path.resolve(data),
-				'--reconnection-grace-time', '2'], /available at http:\/\/[^:]+:(\d+)/),
-			start(browser, ['--headless=new', '--mute-audio', '--no-first-run', '--disable-gpu', '--window-size=1600,1200',
-				'--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-				`--user-data-dir=${path.resolve(data, 'browser')}`, '--remote-debugging-port=0', 'about:blank'],
-			/DevTools listening on ws:\/\/[^:]+:(\d+)/)]);
-		return await connect(folder, port, tools, tests, { pid: children[0].pid!, kill });
+		const [{ found, pid }, { socket }] = await Promise.all([starting, browser]);
+		return await connect(folder, found, await openWindow(socket), tests, { pid, kill });
 	} catch (error) {
-		kill();
+		await kill();
 		throw error;
 	}
 }
 
-async function connect(folder: string, port: string, tools: string, tests: string | undefined,
-	processes: { pid: number; kill: () => void }): Promise<Editor> {
-	const pages = await (await fetch(`http://127.0.0.1:${tools}/json`)).json() as Array<{ type: string; webSocketDebuggerUrl: string }>;
-	const socket = new WebSocket(pages.find((page) => page.type === 'page')!.webSocketDebuggerUrl);
+async function connect(folder: string, port: string, page: string, tests: string | undefined,
+	processes: { pid: number; kill: () => Promise<void> }): Promise<Editor> {
+	const socket = new WebSocket(page);
 	await new Promise((resolve) => socket.onopen = resolve);
 	const waiting = new Map<number, (result: any) => void>();
 	const output: string[] = [];
@@ -145,8 +183,9 @@ async function connect(folder: string, port: string, tools: string, tests: strin
 			// An unsaved file asks before leaving, nobody answers that here.
 			await Promise.race([send('Page.navigate', { url: 'about:blank' }), delay(1000)]);
 			await delay(500);
+			await Promise.race([send('Page.close'), delay(1000)]);
 			socket.close();
-			processes.kill();
+			await processes.kill();
 		}
 	};
 }

@@ -25,8 +25,8 @@ Orca highlights `.strict` files after `orca plugin install orca-plugin` in this 
 
 ## Tests
 
-`bun run test:vscode` downloads newest VS Code server into `obj/vscode-server` once and shows it in headless Chrome or Edge
-(`CHROME_PATH` selects another one). Four of them run a quarter of the tests each, in temporary folders and below normal priority.
+`bun run test:vscode` downloads newest VS Code server into `obj/vscode-server` once and shows it in one headless Chrome
+(`CHROME_PATH` selects another one, never use Edge). Four editors in it run a quarter of the tests each, in temporary folders and below normal priority.
 
 | Tested | Where |
 | --- | --- |
