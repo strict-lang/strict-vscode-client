@@ -9,7 +9,8 @@ export type StrictParameter = { name: string; type: string; optional: boolean; v
 export type StrictMember = { name: string; type: string; line: number; text: string; lines?: string[] };
 export type StrictMethod = { name: string; header: string; line: number; endLine: number; parameters: StrictParameter[];
 	returns: string; tests: string[]; implementation: string[] };
-export type StrictType = { name: string; file: string; members: StrictMember[]; methods: StrictMethod[] };
+/** `beside` is the folder of the project next to the own ones a type comes from. */
+export type StrictType = { name: string; file: string; members: StrictMember[]; methods: StrictMethod[]; beside?: string };
 /** A value of `type` (`element` for lists), or the type itself when `isType`, like `Vector2` in `Vector2.One`. */
 export type Resolved = { type: StrictType; element?: string; isType?: boolean };
 export type Entry = { owner: StrictType; name: string; method?: StrictMethod; member?: StrictMember };
@@ -204,7 +205,7 @@ function folderParts(type: StrictType): string[] {
 }
 
 /** Types in the order Strict finds them from file: its own package, then outward through each parent package, so typeNamed
- * takes the namesake nearest to file. */
+ * takes the namesake nearest to file. Types of projects beside come last, unless file is in the same one. */
 export function visibleFrom(file: string, all: StrictType[]): StrictType[] {
 	const types = visibleOf.get(all) ?? all;
 	const folder = normalizeFsPath(path.dirname(file));
@@ -221,10 +222,12 @@ export function visibleFrom(file: string, all: StrictType[]): StrictType[] {
 		const ranked = types.map((type) => {
 			const other = folderParts(type);
 			const index = parts.findIndex((part, partIndex) => part !== other[partIndex]);
-			return { type, shared: index < 0 ? parts.length : index, depth: other.length };
+			const isBeside = type.beside !== undefined && !`${folder}/`.startsWith(`${normalizeFsPath(type.beside)}/`);
+			return { type, isBeside, shared: index < 0 ? parts.length : index, depth: other.length };
 		});
 		// A child package comes after the own one, Strict searches the direct types of a package before its children.
-		const visible = ranked.sort((first, second) => second.shared - first.shared || first.depth - second.depth)
+		const visible = ranked.sort((first, second) => Number(first.isBeside) - Number(second.isBeside) ||
+			second.shared - first.shared || first.depth - second.depth)
 			.map((candidate) => candidate.type);
 		visibleOf.set(visible, types);
 		cache.set(folder, visible);

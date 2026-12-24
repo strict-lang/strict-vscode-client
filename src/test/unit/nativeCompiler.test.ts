@@ -4,7 +4,8 @@ import * as os from 'os';
 import * as path from 'path';
 import {
 	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, gitIgnored, isOnDemand, lineCounts, lineValues,
-	movedLine, nextProblem, runProcess, startProcess, stopProcess, testProcesses, testResults, withoutLocation
+	movedLine, nextProblem, runProcess, startProcess, stopProcess, testProcesses, testResults, trackedFolders,
+	withoutLocation
 } from '../../nativeCompiler';
 import { isIgnoredBy } from '../../paths';
 import { SlowValues } from '../../scrunchCache';
@@ -275,6 +276,27 @@ suite('native compiler', () => {
 		} finally {
 			fs.rmSync(parent, { recursive: true, force: true });
 		}
+	});
+
+	suite('trackedFolders', () => {
+		let repository: string;
+		setup(async () => {
+			repository = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-git-'));
+			for (const folder of ['Fonts/Kerning', 'Data', 'Release', 'tools', 'Fonts/Tools']) {
+				fs.mkdirSync(path.join(repository, folder), { recursive: true });
+				fs.writeFileSync(path.join(repository, folder, 'Font.strict'), '');
+			}
+			fs.writeFileSync(path.join(repository, 'Root.strict'), '');
+			fs.writeFileSync(path.join(repository, '.gitignore'), 'Data/\n');
+			await runProcess('git', ['init', '-q'], repository);
+		});
+		setup(() => runProcess('git', ['add', '.'], repository));
+		teardown(() => fs.rmSync(repository, { recursive: true, force: true }));
+
+		test('are those Strict looks in: tracked, upper case, not Release or Tools', async () => {
+			assert.deepStrictEqual((await trackedFolders(repository)).sort(), ['.', 'Fonts/Kerning']);
+			assert.deepStrictEqual(await trackedFolders(path.join(repository, 'NotCloned')), []);
+		});
 	});
 
 	test('testResults expect true of a failed test without is', () => {

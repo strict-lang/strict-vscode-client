@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { gitIgnored } from './nativeCompiler';
+import { gitIgnored, trackedFolders } from './nativeCompiler';
 import { isIgnoredBy, normalizeFsPath } from './paths';
 import { inSlices, manyAtOnce } from './slices';
 import { isSkipped, parseType, strictFiles, strictFilesAsync, StrictType } from './strictIndex';
@@ -13,6 +13,8 @@ const rescanMs = 30000;
 export class TypeFiles {
 	private readonly parsed = new Map<string, { modified: number; type: StrictType }>();
 	private all: StrictType[] | undefined;
+	private ownOf: StrictType[] | undefined;
+	private ownTypes: StrictType[] = [];
 	private scanned = 0;
 	/** What git ignores in folders, unknown before the first scan. */
 	private ignored: Set<string> | undefined;
@@ -21,7 +23,22 @@ export class TypeFiles {
 	/** Grows with every change of the types. */
 	public revision = 0;
 
-	constructor(private readonly folders: () => string[], private readonly ignoredIn = gitIgnored) {}
+	/** The folders with tracked types of each project beside, asked again when its git index changed. */
+	private readonly tracked = new Map<string, { index: number; folders: string[] }>();
+
+	/** beside are the projects whose types are known too, see besideProjects. */
+	constructor(private readonly folders: () => string[], private readonly ignoredIn = gitIgnored,
+		private readonly beside: () => string[] = () => [], private readonly trackedIn = trackedFolders) {}
+
+	/** The types without those of the projects beside, for what lists or changes all of them. */
+	public own(): StrictType[] {
+		const types = this.types();
+		if (this.ownOf !== types) {
+			this.ownOf = types;
+			this.ownTypes = types.filter((type) => type.beside === undefined);
+		}
+		return this.ownTypes;
+	}
 
 	public types(): StrictType[] {
 		if (!this.all) {
@@ -72,12 +89,16 @@ export class TypeFiles {
 	/** Shows new types only when something changed, other callers cache by the array, and scans again when a file changed meanwhile. */
 	private async rescan(): Promise<void> {
 		const revision = this.revision;
-		const files = await this.listed();
+		const listed = await this.listed();
+		const beside = new Map((await Promise.all(this.beside().map(async (project) =>
+			(await this.filesOf(project)).map((file) => [file, project] as const)))).flat());
+		const files = this.unique([...listed, ...beside.keys()]);
 		const types = (await manyAtOnce(files, async (file) => {
 			const modified = await fs.promises.stat(file).then((stat) => stat.mtimeMs, () => undefined);
-			const isKnown = modified === undefined || this.parsed.get(file)?.modified === modified;
+			const cached = this.parsed.get(file);
+			const isKnown = modified === undefined || cached?.modified === modified && cached.type.beside === beside.get(file);
 			const text = isKnown ? undefined : await fs.promises.readFile(file, 'utf8').catch(() => undefined);
-			return this.parse(file, modified, text) ?? [];
+			return this.parse(file, modified, text, beside.get(file)) ?? [];
 		})).flat();
 		if (revision !== this.revision) {
 			return this.rescan();
@@ -85,6 +106,18 @@ export class TypeFiles {
 		if (types.length !== this.all?.length || types.some((type, index) => type !== this.all![index])) {
 			this.show(types);
 		}
+	}
+
+	/** The .strict files Strict finds in a project beside: those in the folders of its tracked ones. */
+	private async filesOf(project: string): Promise<string[]> {
+		const index = await fs.promises.stat(path.join(project, '.git', 'index')).then((stat) => stat.mtimeMs, () => 0);
+		let known = this.tracked.get(project);
+		if (known?.index !== index) {
+			known = { index, folders: await this.trackedIn(project) };
+			this.tracked.set(project, known);
+		}
+		return (await Promise.all(known.folders.map(async (folder) => (await fs.promises.readdir(path.join(project, folder)).catch(() => []))
+			.filter((name) => name.endsWith('.strict')).map((name) => path.join(project, folder, name))))).flat();
 	}
 
 	/** Asks git before the first scan and when a file is new, a process for every scan would be too much. */
@@ -116,16 +149,16 @@ export class TypeFiles {
 		return [...new Map(files.map((file) => [normalizeFsPath(file), file])).values()];
 	}
 
-	private parse(file: string, modified: number | undefined, text?: string): StrictType | undefined {
+	private parse(file: string, modified: number | undefined, text?: string, beside?: string): StrictType | undefined {
 		if (modified === undefined) {
 			return undefined;
 		}
 		const cached = this.parsed.get(file);
-		if (cached?.modified === modified) {
+		if (cached?.modified === modified && cached.type.beside === beside) {
 			return cached.type;
 		}
 		try {
-			const type = parseType(file, text ?? fs.readFileSync(file, 'utf8'));
+			const type = { ...parseType(file, text ?? fs.readFileSync(file, 'utf8')), ...beside ? { beside } : {} };
 			this.parsed.set(file, { modified, type });
 			return type;
 		} catch {

@@ -325,6 +325,32 @@ suite('editing with the installed strict', function () {
 		await until('The end of the error', () => errors().length === 0, errors);
 	});
 
+	test('a type of the project beside completes, opens, shows errors on their line and runs', async () => {
+		const works = 'has number\nOwed Number\n\tDebt(2).Owed is 4\n\tLoan(number).Doubled\n';
+		fs.writeFileSync(path.join(folder, 'Debt.strict'), works.replace('Doubled', 'Tripled'));
+		const document = await open('Debt.strict');
+		await until('The error', () => problems(document).length > 0, () => problems(document));
+		assert.match(problems(document).join('\n'), /^4 MethodNotFound: .*Tripled/);
+		const complete = async (character: number) => (await vscode.commands.executeCommand<vscode.CompletionList>(
+			'vscode.executeCompletionItemProvider', document.uri, new vscode.Position(3, character))).items
+			.map((item) => typeof item.label === 'string' ? item.label : item.label.label);
+		assert.ok((await complete(3)).includes('Loan'));
+		assert.ok((await complete('\tLoan(number).'.length)).includes('Doubled'));
+		const change = new vscode.WorkspaceEdit();
+		change.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), works);
+		assert.ok(await vscode.workspace.applyEdit(change));
+		await until('The repair', () => problems(document).length === 0, () => problems(document));
+		const found = await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', document.uri,
+			new vscode.Position(3, 16));
+		assert.deepStrictEqual(found.map((target) => [path.basename(target.uri.fsPath), target.range.start.line]), [['Loan.strict', 1]]);
+		const runner = path.join(folder, 'Lending.strict'), written = path.join(path.dirname(folder), 'lent.txt');
+		fs.writeFileSync(runner, 'Run\n\tFile("lent.txt").Append("lent " + Loan(4).Doubled)\n');
+		await open('Lending.strict');
+		await vscode.commands.executeCommand('strict-vscode-client.runFile');
+		await until('The run', () => fs.existsSync(written), () => fs.readdirSync(folder));
+		assert.match(fs.readFileSync(written, 'utf8'), /lent 8/);
+	});
+
 	test('hover shows the type, go to definition opens it', async () => {
 		fs.writeFileSync(path.join(folder, 'Usage.strict'), 'has adder\nFour Number\n\tUsage(Adder(2)).Four is 4\n\tadder.Twice\n' +
 			'More(times Number) Number\n\tUsage(Adder(2)).More(2) is 4\n\tadder.number * times\n');

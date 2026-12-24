@@ -10,7 +10,7 @@ import { registerInsight } from './insight';
 import { calledMethods, expectedType, fits, memberTooltip, typeText } from './insightModel';
 import { registerNavigation } from './navigation';
 import { definitionAt, memberAt, nativeImplementation, passedAt } from './navigationModel';
-import { compilerFile, displayPath, strictDocumentSelector } from './paths';
+import { besideProjects, compilerFile, displayPath, projectFolder, strictDocumentSelector } from './paths';
 import { registerRefactorings } from './refactoringProviders';
 import {
 	callBefore, chainBefore, Entry, keywords, localsOf, membersOf, parseType, resolve, Scope, scopeAt,
@@ -34,6 +34,9 @@ export class StrictLanguage implements vscode.Disposable {
 	private readonly files = new TypeFiles(() => {
 		const root = this.root();
 		return [...new Set([...workspacePaths(), ...(root ? [root] : [])].map(path.normalize))];
+	}, undefined, () => {
+		const root = this.root();
+		return root ? besideProjects(workspacePaths().map((folder) => projectFolder(folder, [folder])), root) : [];
 	});
 
 	constructor(public readonly root: () => string | undefined, private readonly project: (file: string) => string) {
@@ -89,6 +92,11 @@ export class StrictLanguage implements vscode.Disposable {
 		return this.files.types();
 	}
 
+	/** Without the types of projects beside, a list of all methods or uses is about the own ones and Strict. */
+	public ownTypes(): StrictType[] {
+		return this.files.own();
+	}
+
 	private types(document: vscode.TextDocument): { own: StrictType; types: StrictType[] } {
 		const own = parseType(document.fileName, document.getText());
 		return { own, types: typesKnownTo(own, this.allTypes()) };
@@ -111,11 +119,13 @@ export class StrictLanguage implements vscode.Disposable {
 			const chain = chainBefore(statementBefore(document.getText().split(/\r?\n/), position.line, before.length - 1));
 			const receiver = resolve(chain, scope);
 			return receiver ? ranked(unique(membersOf(receiver, scope.types)).map((entry) =>
-				entryItem(entry, scope.types, this.root(), receiver.isType)), `${chain}.`, expected, scope) : anyMethodItems(scope.types);
+				entryItem(entry, scope.types, this.root(), receiver.isType)), `${chain}.`, expected, scope)
+				: anyMethodItems(scope.types.filter((type) => !type.beside));
 		}
 		const root = this.root();
 		const typeItems = unique(scope.types.map((type) => ({ owner: type, name: type.name }))).map((entry) => {
-			const completion = item(entry.name, vscode.CompletionItemKind.Class, relativeFile(entry.owner.file, root), '2');
+			const completion = item(entry.name, vscode.CompletionItemKind.Class, relativeFile(entry.owner.file, root),
+				entry.owner.beside ? '4' : '2');
 			documentations.set(completion, () => appendType(new vscode.MarkdownString(), entry.owner, scope.types, root));
 			return completion;
 		});
@@ -226,7 +236,7 @@ export class StrictLanguage implements vscode.Disposable {
 		const lower = query.toLowerCase();
 		const matches = (name: string) => [...name.toLowerCase()].reduce((found, character) =>
 			found + (character === lower[found] ? 1 : 0), 0) === lower.length;
-		return this.allTypes().flatMap((type) => [
+		return this.ownTypes().flatMap((type) => [
 			new vscode.SymbolInformation(type.name, vscode.SymbolKind.Class, '', location(type.file, 0)),
 			...type.methods.map((method) => new vscode.SymbolInformation(method.name, vscode.SymbolKind.Method, type.name,
 				location(type.file, method.line)))

@@ -5,6 +5,7 @@ import * as path from 'path';
 import {
 	excludedFolders,compilerFile,
 	displayPath,
+	besideProjects,
 	findStrictRoot,
 	newestExistingFile,
 	normalizeFsPath,
@@ -53,6 +54,28 @@ suite('paths', () => {
 		assert.strictEqual(findStrictRoot(undefined, [], extension, searchPath), tools);
 		const sibling = compilerIn(path.join(tempRoot, 'Strict'), 120);
 		assert.strictEqual(findStrictRoot(undefined, [], extension, searchPath), sibling);
+	});
+
+	test('besideProjects are the repositories next to a project, those next to Strict only when no Strict is next to it', () => {
+		const project = (...parts: string[]) => {
+			const folder = path.join(tempRoot, ...parts);
+			fs.mkdirSync(path.join(folder, '.git'), { recursive: true });
+			return folder;
+		};
+		const root = project('Home', 'Strict');
+		const [engine, old, distant, friend] = [project('Home', 'Engine'), project('Home', 'OldStrict'), project('Far', 'Distant'),
+			project('Far', 'Friend')];
+		project('Home', 'website');
+		fs.mkdirSync(path.join(tempRoot, 'Home', 'Plain'));
+		for (const folder of [root, old]) {
+			fs.writeFileSync(path.join(folder, 'Any.strict'), '');
+		}
+		assert.deepStrictEqual(besideProjects([distant], root), [friend, engine]);
+		assert.deepStrictEqual(besideProjects([engine], root), []);
+		const near = project('Home', 'Near');
+		assert.deepStrictEqual(besideProjects([near], root), [engine]);
+		assert.deepStrictEqual(besideProjects([near, engine], root), []);
+		assert.deepStrictEqual(besideProjects([path.join(tempRoot, 'Home')], root), [], 'the folder holds them already');
 	});
 
 	test('findStrictRoot only uses a configured root', () => {

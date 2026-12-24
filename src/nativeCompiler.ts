@@ -100,6 +100,14 @@ export function gitIgnored(folder: string): Promise<Set<string>> {
 	return running;
 }
 
+/** The folders of repository with tracked .strict files where Strict finds types for a project beside it. */
+export async function trackedFolders(repository: string): Promise<string[]> {
+	const run = await runProcess('git', ['ls-files', '-z', '--', '*.strict'], repository);
+	const names = run.exitCode === 0 ? run.output.split('\0').filter(Boolean) : [];
+	return [...new Set(names.map((name) => path.posix.dirname(name)))].filter((folder) => folder === '.' ||
+		folder.split('/').every((part) => /^[A-Z]/.test(part) && part !== 'Release' && part !== 'Tools'));
+}
+
 async function listIgnored(folder: string): Promise<Set<string>> {
 	const run = await runProcess('git', ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], folder);
 	if (run.exitCode !== 0) {

@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { normalizeFsPath } from '../../paths';
+import { visibleFrom } from '../../strictIndex';
 import { TypeFiles } from '../../typeFiles';
 
 suite('type files', () => {
@@ -88,6 +89,26 @@ suite('type files', () => {
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		}
 		assert.deepStrictEqual(names(files), ['First number', 'Second text']);
+	});
+
+	test('types of projects beside are known after the own and Strict ones, only from folders with tracked files', async () => {
+		const [own, strict, beside] = ['Own', 'Strict', 'Beside'].map((name) => path.join(folder, name));
+		for (const name of ['Own/Games', 'Strict/Math', 'Beside/Fonts', 'Beside/Data']) {
+			fs.mkdirSync(path.join(folder, name), { recursive: true });
+		}
+		write('Own/Games/Player.strict', 'has number\n');
+		write('Strict/Math/Size.strict', 'has width Number\n');
+		write('Beside/Size.strict', 'has old Number\n');
+		write('Beside/Fonts/Font.strict', 'has name\n');
+		write('Beside/Data/Saved.strict', 'has number\n');
+		write('Beside/Fonts/Glyph.strict', 'has number\n');
+		const files = new TypeFiles(() => [own, strict], undefined, () => [beside],
+			async () => ['.', 'Fonts']);
+		await files.load();
+		assert.deepStrictEqual(files.types().map((type) => type.name).sort(), ['Font', 'Glyph', 'Player', 'Size', 'Size']);
+		assert.deepStrictEqual(files.own().map((type) => type.name).sort(), ['Player', 'Size']);
+		const sizeFrom = (file: string) => visibleFrom(path.join(folder, file), files.types()).find((type) => type.name === 'Size')!.members[0].name;
+		assert.deepStrictEqual([sizeFrom('Own/Games/Player.strict'), sizeFrom('Beside/Fonts/Font.strict')], ['width', 'old']);
 	});
 
 	test('files git ignores like copied packages are no types, git is asked again only for new files', async () => {

@@ -66,6 +66,33 @@ export function isIgnoredBy(file: string, ignored: Set<string>): boolean {
 	return false;
 }
 
+/** The git repositories Strict looks for types in after folders (projects) and root: the ones next to each project, without a
+ * Strict there those next to root when it is on the same drive. Other copies of Strict are left out. */
+export function besideProjects(folders: string[], root: string): string[] {
+	const known = [...folders, root].map(normalizeFsPath);
+	const isNew = (project: string) => !known.some((folder) => `${normalizeFsPath(project)}/`.startsWith(`${folder}/`));
+	const found = folders.flatMap((folder) => {
+		const near = repositoriesIn(path.dirname(folder));
+		const isApart = path.parse(folder).root.toLowerCase() !== path.parse(root).root.toLowerCase();
+		return near.some(isStrictCopy) || isApart ? near : [...near, ...repositoriesIn(path.dirname(root))];
+	});
+	return [...new Map(found.filter((project) => isNew(project) && !isStrictCopy(project)).map((project) =>
+		[normalizeFsPath(project), project])).values()];
+}
+
+function isStrictCopy(folder: string): boolean {
+	return fs.existsSync(path.join(folder, 'Any.strict'));
+}
+
+function repositoriesIn(folder: string): string[] {
+	try {
+		return fs.readdirSync(folder).filter((name) => /^[A-Z]/.test(name)).map((name) => path.join(folder, name))
+			.filter((project) => fs.statSync(path.join(project, '.git'), { throwIfNoEntry: false })?.isDirectory());
+	} catch {
+		return [];
+	}
+}
+
 /** Ignored folders named in one search, a command line has its limit. */
 const mostExcluded = 100;
 

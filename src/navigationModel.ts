@@ -279,7 +279,7 @@ function namedAnywhere(name: string, scope: Scope): Entry[] {
 	let names = anywhereCache.get(all);
 	if (!names) {
 		names = new Map();
-		for (const entry of all.flatMap((type) => membersOf({ type }, []))) {
+		for (const entry of all.flatMap((type) => type.beside ? [] : membersOf({ type }, []))) {
 			const entries = names.get(entry.name);
 			if (entries) {
 				entries.push(entry);

@@ -33,7 +33,7 @@ Orca highlights `.strict` files after `orca plugin install orca-plugin` in this 
 | Grammar of extension and Orca with VS Code's own engine | `grammar.test.ts` |
 | Texts of `strict` read by SCrunch, Problems, coverage and tasks | `nativeCompiler.test.ts`, `tasks.test.ts` |
 | Completion, hover, navigation, hints, quick fixes, refactorings and suggestions | Unit test per source file |
-| Typing with real `strict`: error, quick fix, failing test, hover, definition, completion and running a file | `test/suite` in VS Code |
+| Typing with real `strict`: error, quick fix, failing test, hover, definition, completion and running a file, also with types of a project beside | `test/suite` in VS Code |
 
 Not tested: colors on screen, starting a game with its window, Web and Android builds, the walkthrough, macOS and Linux.
 
@@ -93,7 +93,9 @@ For safe fixes on save:
 ## Limits
 
 Type information and navigation use a local source index until Strict provides a language server. Unknown receivers,
-operators and ambiguous type names can reduce precision. Rename only edits workspace files. Quick fixes generally
+operators and ambiguous type names can reduce precision. Like Strict the index knows the types of git repositories beside
+the project, without a Strict there also those beside Strict on the same drive: tracked folders in upper case. They come after
+own and Strict types; workspace symbols, references and rename leave them out. Rename only edits workspace files. Quick fixes generally
 edit one file, so review uses elsewhere after removing a parameter or renaming a member.
 
 Evaluation uses member and parameter defaults; implementation locals are unavailable. Coverage builds tested types

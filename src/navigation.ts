@@ -32,7 +32,7 @@ export function registerNavigation(language: StrictLanguage): vscode.Disposable[
 			provideRenameEdits: async (document, position, name, token) => {
 				const target = renamable(language, document, at(document, position));
 				const types = language.allTypes();
-				const error = nameError(target, name, types);
+				const error = nameError(target, name, language.ownTypes());
 				if (error) {
 					throw new Error(error);
 				}
@@ -148,7 +148,7 @@ async function uses(target: Target, language: StrictLanguage, token: vscode.Canc
 
 // Reads indexed files per request; open documents use in-memory text.
 async function sources(language: StrictLanguage, token: vscode.CancellationToken): Promise<Source[]> {
-	const files = [...language.allTypes().map((type) => type.file), ...vscode.workspace.textDocuments.filter((document) =>
+	const files = [...language.ownTypes().map((type) => type.file), ...vscode.workspace.textDocuments.filter((document) =>
 		document.languageId === 'strict' && document.uri.scheme === 'file').map((document) => document.fileName)];
 	const open = openDocuments();
 	return (await manyAtOnce([...new Map(files.map((file) => [normalizeFsPath(file), file]))], async ([key, file]) => {

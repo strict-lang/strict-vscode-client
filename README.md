@@ -27,6 +27,7 @@ Use **Strict: Select Strict Folder** to choose a compiler. The Strict output cha
 
 - Use **F12** for definitions and **F2** to rename. Renaming a type also renames its file.
 - Completion, hover and inlay hints follow local types. Review changes outside the current file.
+- Types of git repositories next to your project or next to Strict work too, see [Development](Development.md#limits).
 - After writing a method's tests, use **Tab** to accept a suggestion or **Alt+]** to cycle.
 - Open Problems for validator errors and quick fixes. End a test in `is ?` to fill its expected value.
 

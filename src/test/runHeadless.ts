@@ -2,14 +2,30 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { runProcess } from '../nativeCompiler';
 import { delay, openEditor } from './headless';
 
 const parts = 4;
 
+/** A project beside the workspace, Strict finds the types of its repository. */
+async function createNeighbour(folder: string): Promise<void> {
+	fs.mkdirSync(path.join(folder, 'Loans'), { recursive: true });
+	fs.writeFileSync(path.join(folder, 'Loans', 'Loan.strict'), 'has number\nDoubled Number\n\tLoan(4).Doubled is 8\n\tnumber * 2\n');
+	for (const args of [['init', '-q'], ['add', '.']]) {
+		const run = await runProcess('git', args, folder);
+		if (run.exitCode !== 0) {
+			throw new Error(run.output);
+		}
+	}
+}
+
 async function runPart(part: number): Promise<boolean> {
 	const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-vscode-'));
+	const workspace = path.join(folder, 'Workspace');
 	try {
-		const editor = await openEditor(folder, path.join('obj', `vscode-data${part}`), path.join('out', 'test', 'suite', 'index'), {},
+		fs.mkdirSync(workspace);
+		await createNeighbour(path.join(folder, 'Neighbour'));
+		const editor = await openEditor(workspace, path.join('obj', `vscode-data${part}`), path.join('out', 'test', 'suite', 'index'), {},
 			{ STRICT_TEST_PART: `${part}/${parts}`, STRICT_SLOT: `vscode${process.pid}-${part}` });
 		const code = await Promise.race([editor.exited, delay(300000).then(() => 'no end after 5 minutes')]);
 		console.log(editor.output.join('\n'));
