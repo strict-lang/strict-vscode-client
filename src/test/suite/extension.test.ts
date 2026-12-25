@@ -43,6 +43,11 @@ suite('Extension Test Suite', () => {
 		finding.code = 'UnusedMethodParameter';
 		const shown = polishDiagnostic(finding, document.uri).range;
 		assert.deepStrictEqual([shown.start.line, shown.start.character, shown.end.line, shown.end.character], [1, 0, 1, 12]);
+		const unusedMember = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 10), 'number, capitalize it when other types use it');
+		unusedMember.code = 'UnusedMemberMustBeRemoved';
+		const memberRange = polishDiagnostic(unusedMember, document.uri).range;
+		assert.deepStrictEqual([memberRange.start.line, memberRange.start.character, memberRange.end.line, memberRange.end.character],
+			[0, 4, 0, 10]);
 	});
 
 	test('a search leaves out the folders git ignores, whatever their capitals are', async () => {

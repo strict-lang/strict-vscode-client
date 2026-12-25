@@ -1,6 +1,5 @@
 # Open faults
 
-- `UnusedMemberMustBeRemoved` quick fix ("Remove unused ...") and faded name range are broken because Strict now appends `, capitalize it when other types use it` to the member name.
 - Method headers with `exact` (`Scale Number exact`, `Step slow exact`, `Step native exact`), `with Step`, `mutable` parameters (`mutable list`), nameless package members (`has Math/Size`), and `or` types (`Number or Error`, `Context or None`, `Boolean or Text`) fail to parse or resolve in `strictIndex.ts` and `scrunchDiscover.ts`.
 - Grammar (`syntaxes/strict.tmLanguage` and `orca-plugin/syntaxes/grammar.tmLanguage.json`) and completion are missing 26 current Strict base types, `mutable` parameter highlighting, multi-modifier method headers, `ignore` built-in, and triple-quoted multiline string constants (`"""..."""`), whose body lines also receive bogus semantic tokens and inlay hints.
 - **Strict: Build for Platform...** is missing `Web (Fast Edit)` (`web edit`), `Fast` (`fast`), `Library` (`library`), and `iOS` (`ios` on macOS), and the walkthrough (`package.json`, `media/build.md`) still assumes plain `strict build` always runs tests and prints `All tests passed`.

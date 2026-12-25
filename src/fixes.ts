@@ -41,9 +41,10 @@ export function issueTarget(message: string): string {
 /** Quick fix for an issue `strict check` reports for rule on line naming target, undefined when there is none. */
 export function ruleFix(rule: string, lines: string[], line: number, target: string): Fix | undefined {
 	const text = lines[line] ?? '';
+	const name = /^(\w+)(?:, |$)/.exec(target)?.[1];
 	const fixed = fixedLine(rule, text, target, indentUnit(lines));
-	const at = /^\w+$/.test(target) ? text.search(new RegExp(`\\b${target}\\b`)) : -1;
-	const rename: Fix | undefined = at < 0 ? undefined : { title: `Rename ${target}`, edits: [], rename: [line, at] };
+	const at = name ? text.search(new RegExp(`\\b${name}\\b`)) : -1;
+	const rename: Fix | undefined = at < 0 || !name ? undefined : { title: `Rename ${name}`, edits: [], rename: [line, at] };
 	const call = /^`([^`]+)` passes/.exec(target)?.[1];
 	if (fixed !== undefined) {
 		return { title: titles.get(rule)!, edits: [{ range: [line, 0, line, text.length], text: fixed }] };
@@ -53,13 +54,13 @@ export function ruleFix(rule: string, lines: string[], line: number, target: str
 			return call ? callFix(lines, line, call) : undefined;
 		case 'UnusedMethodVariableMustBeRemoved':
 		case 'UnusedMemberMustBeRemoved':
-			return declaredName(text) === target ? removedLine(lines, line, target) : undefined;
+			return name && declaredName(text) === name ? removedLine(lines, line, name) : undefined;
 		case 'EmptyLineInsideMethod':
 			return { ...removedLine(lines, line, ''), title: 'Remove empty line' };
 		case 'UnusedMethodParameterMustBeRemoved':
-			return at < 0 ? undefined : withoutParameter(lines, line, target);
+			return at < 0 || !name ? undefined : withoutParameter(lines, line, name);
 		case 'ListPrefixIsNotAllowedUseImplementationTypeNameInPlural':
-			return rename && (pluralRename(lines, line, target) ?? rename);
+			return rename && (pluralRename(lines, line, name!) ?? rename);
 		default:
 			return renamedRules.has(rule) ? rename : undefined;
 	}

@@ -42,6 +42,10 @@ suite('fixes', () => {
 	test('ruleFix removes unused variables and members with their line, a parameter only when no call passes it', () => {
 		assert.deepStrictEqual(edited(ruleFix('UnusedMethodVariableMustBeRemoved', rules, 5, 'unused')), [[5, 0, 6, 0, '']]);
 		assert.deepStrictEqual(edited(ruleFix('UnusedMemberMustBeRemoved', rules, 0, 'total')), [[0, 0, 1, 0, '']]);
+		assert.deepStrictEqual(edited(ruleFix('UnusedMemberMustBeRemoved', rules, 0,
+			'total, capitalize it when other types use it')), [[0, 0, 1, 0, '']]);
+		assert.strictEqual(ruleFix('UnusedMemberMustBeRemoved', rules, 0,
+			'total, capitalize it when other types use it')?.title, 'Remove unused total');
 		assert.strictEqual(ruleFix('UnusedMemberMustBeRemoved', rules, 1, 'total'), undefined);
 		assert.deepStrictEqual(edited(ruleFix('EmptyLineInsideMethod', ['Twice Number', '\tA.Twice is 2', '\t', '\t2'], 2,
 			'Twice in ./A.strict:3')), [[2, 0, 3, 0, '']]);

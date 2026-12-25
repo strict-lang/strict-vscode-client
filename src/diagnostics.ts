@@ -70,12 +70,13 @@ export function polishDiagnostic(diagnostic: Diagnostic, uri: Uri, root?: string
 	return polished;
 }
 
-/** Only the name a rule reports on the line, an unused parameter fades alone instead of its whole method header. */
+/** Only the name a rule reports on the line, an unused parameter or member fades alone instead of its whole line. */
 function namedRange(range: Range, document: TextDocument | undefined, uri: Uri, name: string): Range {
 	const line = range.start.line;
-	const text = /^\w+$/.test(name) ? document?.lineAt(line).text ?? fileLine(uri.fsPath, line) : '';
-	const start = text ? text.search(new RegExp(`\\b${name}\\b`)) : -1;
-	return start < 0 ? range : new Range(line, start, line, start + name.length);
+	const identifier = /^(\w+)(?:, |$)/.exec(name)?.[1];
+	const text = identifier ? document?.lineAt(line).text ?? fileLine(uri.fsPath, line) : '';
+	const start = text ? text.search(new RegExp(`\\b${identifier}\\b`)) : -1;
+	return start < 0 ? range : new Range(line, start, line, start + identifier!.length);
 }
 
 function fileLine(file: string, line: number): string {
