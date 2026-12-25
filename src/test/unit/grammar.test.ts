@@ -55,6 +55,25 @@ suite('grammar', () => {
 			'Text entity.name.type', 'Number entity.name.type', 'or keyword.operator.logical.or', 'Error entity.name.type',
 			'slow keyword.other']);
 		assert.deepStrictEqual(colours('Scale Number exact'), ['Scale entity.name.function', 'Number entity.name.type', 'exact keyword.other']);
+		assert.deepStrictEqual(colours('Step slow exact'), ['Step entity.name.function', 'slow keyword.other', 'exact keyword.other']);
+		assert.deepStrictEqual(colours('Add(x Number, mutable items Numbers) Number with Step 0.01 exact'), [
+			'Add entity.name.function', 'x variable.parameter', 'Number entity.name.type', 'mutable keyword.other',
+			'items variable.parameter', 'Numbers entity.name.type', 'Number entity.name.type', 'with keyword.other',
+			'Step variable', '0.01 constant.numeric', 'exact keyword.other']);
+	});
+
+	test('base types, ignore and triple-quoted multiline strings have their colours', () => {
+		assert.deepStrictEqual(colours('\tignore(Process.Elapsed + Duration.Zero)'), [
+			'ignore keyword.control', 'Process entity.name.type', 'Elapsed variable.other.member',
+			'+ keyword.operator', 'Duration entity.name.type', 'Zero variable.other.member']);
+		assert.deepStrictEqual(colours('\tPath("a") + Byte(1) + PseudoRandom(7) + Time.Now'), [
+			'Path entity.name.type', '"a" string', '+ keyword.operator', 'Byte entity.name.type', '1 constant.numeric',
+			'+ keyword.operator', 'PseudoRandom entity.name.type', '7 constant.numeric', '+ keyword.operator',
+			'Time entity.name.type', 'Now variable.other.member']);
+		assert.deepStrictEqual(colours(['constant Launch = """', '\t%a = 1', '\t%b = """ + Running + """', '\t^end:"""'].join('\n')), [
+			'constant keyword.declaration', 'Launch variable', '= keyword.operator', '""" string',
+			'\t%a = 1 string', '\t%b = """ string', '+ keyword.operator', 'Running variable',
+			'+ keyword.operator', '""" string', '\t^end:""" string']);
 	});
 
 	test('words in a call or a test are no types or functions, texts and numbers in it have their colour', () => {

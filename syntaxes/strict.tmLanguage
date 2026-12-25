@@ -195,7 +195,7 @@
         </dict>
         <dict>
           <key>begin</key>
-          <string>^([a-zA-Z][a-zA-Z0-9_]*)(?=\s*$|\s+(?:(?:[a-zA-Z][a-zA-Z0-9_]*/)*[A-Z][a-zA-Z0-9_]*|slow\s*$|native\s*$|exact\s*$))</string>
+          <string>^([a-zA-Z][a-zA-Z0-9_]*)(?=\s*$|\s+(?:(?:[a-zA-Z][a-zA-Z0-9_]*/)*[A-Z][a-zA-Z0-9_]*|(?:slow|native|exact)(?:\s+(?:slow|native|exact))*\s*$))</string>
           <key>beginCaptures</key>
           <dict>
             <key>1</key>
@@ -243,17 +243,23 @@
       <array>
         <dict>
           <key>match</key>
-          <string>(?&lt;=\s)(?:slow|native|exact)(?=\s*$|\s+(?:slow|native|exact)\s*$)</string>
+          <string>(?&lt;=\s)(?:slow|native|exact)(?=\s*$|\s+(?:slow|native|exact)(?:\s+(?:slow|native|exact))*\s*$)</string>
           <key>name</key>
           <string>keyword.other.strict</string>
         </dict>
         <dict>
           <key>begin</key>
-          <string>(?==)</string>
+          <string>(?==|\bwith\b)</string>
           <key>end</key>
           <string>$</string>
           <key>patterns</key>
           <array>
+            <dict>
+              <key>match</key>
+              <string>(?&lt;=\s)(?:slow|native|exact)(?=\s*$|\s+(?:slow|native|exact)(?:\s+(?:slow|native|exact))*\s*$)</string>
+              <key>name</key>
+              <string>keyword.other.strict</string>
+            </dict>
             <dict>
               <key>include</key>
               <string>#Expressions</string>
@@ -336,8 +342,14 @@
           <string>punctuation.strict</string>
         </dict>
         <dict>
+          <key>match</key>
+          <string>(?&lt;=[(,]|[(,]\s)mutable(?=\s+[a-zA-Z])</string>
+          <key>name</key>
+          <string>keyword.other.strict</string>
+        </dict>
+        <dict>
           <key>begin</key>
-          <string>(?&lt;=[(,]|[(,]\s)([a-zA-Z][a-zA-Z0-9_]*)(?=\s+(?:[a-zA-Z][a-zA-Z0-9_]*/)*[A-Z][a-zA-Z0-9_]*)</string>
+          <string>(?&lt;=[(,]|[(,]\s|\bmutable\s)([a-zA-Z][a-zA-Z0-9_]*)(?=\s+(?:[a-zA-Z][a-zA-Z0-9_]*/)*[A-Z][a-zA-Z0-9_]*)</string>
           <key>beginCaptures</key>
           <dict>
             <key>1</key>
@@ -358,7 +370,7 @@
         </dict>
         <dict>
           <key>match</key>
-          <string>(?&lt;=[(,]|[(,]\s)([a-zA-Z][a-zA-Z0-9_]*)(?=\s*[,)=]|\s+with\b)</string>
+          <string>(?&lt;=[(,]|[(,]\s|\bmutable\s)([a-zA-Z][a-zA-Z0-9_]*)(?=\s*[,)=]|\s+with\b)</string>
           <key>captures</key>
           <dict>
             <key>1</key>
@@ -445,6 +457,48 @@
     <dict>
       <key>patterns</key>
       <array>
+        <dict>
+          <key>begin</key>
+          <string>"""(?=\s*$)</string>
+          <key>end</key>
+          <string>"""(?=\s*$)(?&lt;!\+ """)</string>
+          <key>name</key>
+          <string>string.strict</string>
+          <key>patterns</key>
+          <array>
+            <dict>
+              <key>begin</key>
+              <string>"""(?=\s*\+)</string>
+              <key>end</key>
+              <string>"""</string>
+              <key>beginCaptures</key>
+              <dict>
+                <key>0</key>
+                <dict>
+                  <key>name</key>
+                  <string>string.strict</string>
+                </dict>
+              </dict>
+              <key>endCaptures</key>
+              <dict>
+                <key>0</key>
+                <dict>
+                  <key>name</key>
+                  <string>string.strict</string>
+                </dict>
+              </dict>
+              <key>name</key>
+              <string>meta.embedded.line.strict</string>
+              <key>patterns</key>
+              <array>
+                <dict>
+                  <key>include</key>
+                  <string>#Expressions</string>
+                </dict>
+              </array>
+            </dict>
+          </array>
+        </dict>
         <dict>
           <key>begin</key>
           <string>"</string>
@@ -613,7 +667,7 @@
         </dict>
         <dict>
           <key>match</key>
-          <string>(?&lt;!\.)\b(?:if|for|from|return)\b</string>
+          <string>(?&lt;!\.)\b(?:if|for|from|return|ignore)\b</string>
           <key>name</key>
           <string>keyword.control.strict</string>
         </dict>
@@ -706,7 +760,7 @@
         </dict>
         <dict>
           <key>match</key>
-          <string>(?&lt;!/)\b(?:None|Booleans?|Numbers?|Characters?|HashCode|Ranges?|Texts?|Errors?|ErrorWithValues?|Iterators?|Lists?|Types?|Methods?|Logger|App|System|Files?|Director(?:y|ies)|TextWriter|TextReader|Stacktraces?|Names?|Dictionar(?:y|ies))\b(?!/)</string>
+          <string>(?&lt;!/)\b(?:None|Booleans?|Bytes?|BytesReader|BytesWriter|Numbers?|Characters?|Closeable|Codeable|CommandLine|Completion|Durations?|Enum|Generic|HashCode|Ranges?|Texts?|Errors?|ErrorWithValues?|Iterators?|Library|Lists?|Types?|Methods?|MonotonicQueue|MovingWindow|Logger|App|System|Files?|Director(?:y|ies)|Parsable|Paths?|PriorityQueue|Process|ProcessResult|PseudoRandom|Realtime|Reflection|TextWriter|TextReader|Time|ToolOptions|Trial|Stacktraces?|Names?|Dictionar(?:y|ies)|Variables?)\b(?!/)</string>
           <key>name</key>
           <string>entity.name.type.strict</string>
         </dict>

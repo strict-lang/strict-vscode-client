@@ -19,8 +19,12 @@ const names = /"(?:[^"\\]|\\.)*"|\d+(?:\.\d+)?|([A-Za-z_]\w*)/g;
 export function inlayHints(lines: string[], own: StrictType, types: StrictType[], from = 0, to = lines.length - 1): Hint[] {
 	const scopes = scopesOf(types, own, lines, from, to);
 	const methodHeaders = new Set(own.methods.map((method) => method.line));
+	const rawLines = rawStringLines(own);
 	return lines.slice(from, to + 1).flatMap((text, offset) => {
 		const line = from + offset;
+		if (rawLines.has(line)) {
+			return [];
+		}
 		const { before: beforeScope, withLine: scope } = scopes[offset];
 		const declared = introducedLocal(text, beforeScope);
 		const local = declared && resolve(declared.name, scope);
@@ -41,6 +45,18 @@ export function inlayHints(lines: string[], own: StrictType, types: StrictType[]
 				});
 			})];
 	});
+}
+
+function rawStringLines(own: StrictType): Set<number> {
+	const skipped = new Set<number>();
+	for (const member of own.members) {
+		if (member.lines && member.lines.length > 1 && member.lines[0].trimEnd().endsWith('"""')) {
+			for (let offset = 1; offset < member.lines.length; offset++) {
+				skipped.add(member.line + offset);
+			}
+		}
+	}
+	return skipped;
 }
 
 function showParameterHint(argument: string, scope: Scope): boolean {
@@ -81,8 +97,12 @@ export function semanticTokens(lines: string[], own: StrictType, types: StrictTy
 		}
 	}
 	const methodHeaders = new Map(own.methods.map((method) => [method.line, method]));
+	const rawLines = rawStringLines(own);
 	const scopes = scopesOf(types, own, lines);
 	return lines.flatMap((text, line) => {
+		if (rawLines.has(line)) {
+			return [];
+		}
 		const baseScope = scopes[line].withLine;
 		const headerMethod = baseScope.method ? undefined : methodHeaders.get(line);
 		const scope = headerMethod ? { ...baseScope, method: headerMethod } : baseScope;

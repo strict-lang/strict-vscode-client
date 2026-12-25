@@ -165,6 +165,7 @@ export class StrictLanguage implements vscode.Disposable {
 			], expected, scope),
 			...ownMembers.map((entry) => promoted(entryItem(entry, scope.types, root), fitsEntry(entry, ownReceiver, expected, scope.types))),
 			...['true', 'false'].map((name) => promoted(item(name, vscode.CompletionItemKind.Keyword, '', '3'), fitsType('Boolean', expected))),
+			...ignoreItem(),
 			...[...keywords].map((name) => item(name, vscode.CompletionItemKind.Keyword, '', '3')),
 			...typeItems
 		];
@@ -319,6 +320,12 @@ function item(label: string, kind: vscode.CompletionItemKind, detail: string, so
 	completion.detail = detail;
 	completion.sortText = sort + label;
 	return completion;
+}
+
+function ignoreItem(): vscode.CompletionItem[] {
+	const completion = item('ignore', vscode.CompletionItemKind.Keyword, 'ignore(call) drops result and Error', '3');
+	completion.insertText = new vscode.SnippetString('ignore(${1:call})');
+	return [completion];
 }
 
 function entryItem(entry: Entry, types: StrictType[], root: string | undefined, isType = false): vscode.CompletionItem {

@@ -126,7 +126,7 @@
           ]
         },
         {
-          "begin": "^([a-zA-Z][a-zA-Z0-9_]*)(?=\\s*$|\\s+(?:(?:[a-zA-Z][a-zA-Z0-9_]*/)*[A-Z][a-zA-Z0-9_]*|slow\\s*$|native\\s*$|exact\\s*$))",
+          "begin": "^([a-zA-Z][a-zA-Z0-9_]*)(?=\\s*$|\\s+(?:(?:[a-zA-Z][a-zA-Z0-9_]*/)*[A-Z][a-zA-Z0-9_]*|(?:slow|native|exact)(?:\\s+(?:slow|native|exact))*\\s*$))",
           "beginCaptures": {
             "1": {
               "name": "entity.name.function.strict"
@@ -158,13 +158,17 @@
     "Returns": {
       "patterns": [
         {
-          "match": "(?<=\\s)(?:slow|native|exact)(?=\\s*$|\\s+(?:slow|native|exact)\\s*$)",
+          "match": "(?<=\\s)(?:slow|native|exact)(?=\\s*$|\\s+(?:slow|native|exact)(?:\\s+(?:slow|native|exact))*\\s*$)",
           "name": "keyword.other.strict"
         },
         {
-          "begin": "(?==)",
+          "begin": "(?==|\\bwith\\b)",
           "end": "$",
           "patterns": [
+            {
+              "match": "(?<=\\s)(?:slow|native|exact)(?=\\s*$|\\s+(?:slow|native|exact)(?:\\s+(?:slow|native|exact))*\\s*$)",
+              "name": "keyword.other.strict"
+            },
             {
               "include": "#Expressions"
             }
@@ -221,7 +225,11 @@
           "name": "punctuation.strict"
         },
         {
-          "begin": "(?<=[(,]|[(,]\\s)([a-zA-Z][a-zA-Z0-9_]*)(?=\\s+(?:[a-zA-Z][a-zA-Z0-9_]*/)*[A-Z][a-zA-Z0-9_]*)",
+          "match": "(?<=[(,]|[(,]\\s)mutable(?=\\s+[a-zA-Z])",
+          "name": "keyword.other.strict"
+        },
+        {
+          "begin": "(?<=[(,]|[(,]\\s|\\bmutable\\s)([a-zA-Z][a-zA-Z0-9_]*)(?=\\s+(?:[a-zA-Z][a-zA-Z0-9_]*/)*[A-Z][a-zA-Z0-9_]*)",
           "beginCaptures": {
             "1": {
               "name": "variable.parameter.strict"
@@ -235,7 +243,7 @@
           ]
         },
         {
-          "match": "(?<=[(,]|[(,]\\s)([a-zA-Z][a-zA-Z0-9_]*)(?=\\s*[,)=]|\\s+with\\b)",
+          "match": "(?<=[(,]|[(,]\\s|\\bmutable\\s)([a-zA-Z][a-zA-Z0-9_]*)(?=\\s*[,)=]|\\s+with\\b)",
           "captures": {
             "1": {
               "name": "variable.parameter.strict"
@@ -296,6 +304,33 @@
     },
     "TextLiteral": {
       "patterns": [
+        {
+          "begin": "\"\"\"(?=\\s*$)",
+          "end": "\"\"\"(?=\\s*$)(?<!\\+ \"\"\")",
+          "name": "string.strict",
+          "patterns": [
+            {
+              "begin": "\"\"\"(?=\\s*\\+)",
+              "end": "\"\"\"",
+              "beginCaptures": {
+                "0": {
+                  "name": "string.strict"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "string.strict"
+                }
+              },
+              "name": "meta.embedded.line.strict",
+              "patterns": [
+                {
+                  "include": "#Expressions"
+                }
+              ]
+            }
+          ]
+        },
         {
           "begin": "\"",
           "end": "\"|(?=$)",
@@ -405,7 +440,7 @@
           "name": "keyword.other.strict"
         },
         {
-          "match": "(?<!\\.)\\b(?:if|for|from|return)\\b",
+          "match": "(?<!\\.)\\b(?:if|for|from|return|ignore)\\b",
           "name": "keyword.control.strict"
         },
         {
@@ -466,7 +501,7 @@
           "name": "keyword.other.strict"
         },
         {
-          "match": "(?<!/)\\b(?:None|Booleans?|Numbers?|Characters?|HashCode|Ranges?|Texts?|Errors?|ErrorWithValues?|Iterators?|Lists?|Types?|Methods?|Logger|App|System|Files?|Director(?:y|ies)|TextWriter|TextReader|Stacktraces?|Names?|Dictionar(?:y|ies))\\b(?!/)",
+          "match": "(?<!/)\\b(?:None|Booleans?|Bytes?|BytesReader|BytesWriter|Numbers?|Characters?|Closeable|Codeable|CommandLine|Completion|Durations?|Enum|Generic|HashCode|Ranges?|Texts?|Errors?|ErrorWithValues?|Iterators?|Library|Lists?|Types?|Methods?|MonotonicQueue|MovingWindow|Logger|App|System|Files?|Director(?:y|ies)|Parsable|Paths?|PriorityQueue|Process|ProcessResult|PseudoRandom|Realtime|Reflection|TextWriter|TextReader|Time|ToolOptions|Trial|Stacktraces?|Names?|Dictionar(?:y|ies)|Variables?)\\b(?!/)",
           "name": "entity.name.type.strict"
         },
         {

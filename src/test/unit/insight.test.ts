@@ -172,4 +172,20 @@ suite('insight', () => {
 			'\t...'
 		].join('\n'));
 	});
+
+	test('triple-quoted multiline string constants resolve as Text without bogus tokens or hints on raw body lines', () => {
+		const rawLines = [
+			'constant Launch = """',
+			'\tcount = Range(0, 5)',
+			'\t^end:"""',
+			'Length Number',
+			'\tLaunch.Length'
+		];
+		const raw = parseType('C:/Code/Raw.strict', rawLines.join('\n'));
+		const workspace = [raw, ...all];
+		assert.strictEqual(raw.members[0].type, 'Text');
+		assert.strictEqual(raw.members[0].lines?.length, 3);
+		assert.deepStrictEqual(inlayHints(rawLines, raw, workspace).filter((hint) => hint.line === 1 || hint.line === 2), []);
+		assert.deepStrictEqual(semanticTokens(rawLines, raw, workspace).filter((token) => token.line === 1 || token.line === 2), []);
+	});
 });

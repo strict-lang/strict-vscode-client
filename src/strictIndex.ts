@@ -52,14 +52,24 @@ export function parseType(file: string, text: string): StrictType {
 			continue;
 		}
 		let endLine = line;
-		let balance = bracketBalance(lines[line]);
-		while (balance > 0 && endLine + 1 < lines.length) {
-			const next = lines[endLine + 1];
-			if (next.trim() && !/^[\t )]/.test(next)) {
-				break;
+		if (lines[line].startsWith('constant ') && lines[line].trimEnd().endsWith('"""')) {
+			while (endLine + 1 < lines.length && lines[endLine + 1].startsWith('\t')) {
+				endLine++;
+				const trimmed = lines[endLine].trimEnd();
+				if (trimmed.endsWith('"""') && !trimmed.endsWith('+ """')) {
+					break;
+				}
 			}
-			balance += bracketBalance(next);
-			endLine++;
+		} else {
+			let balance = bracketBalance(lines[line]);
+			while (balance > 0 && endLine + 1 < lines.length) {
+				const next = lines[endLine + 1];
+				if (next.trim() && !/^[\t )]/.test(next)) {
+					break;
+				}
+				balance += bracketBalance(next);
+				endLine++;
+			}
 		}
 		const memberLines = endLine > line ? lines.slice(line, endLine + 1) : undefined;
 		const slash = match[2].lastIndexOf('/');
@@ -588,6 +598,9 @@ function isConstructor(value: string | undefined): boolean {
 }
 
 function memberInitializer(member: StrictMember): string | undefined {
+	if (member.lines && member.lines.length > 1 && member.lines[0].trimEnd().endsWith('"""')) {
+		return '""';
+	}
 	if (member.lines && member.lines.length > 1 && !/^[^=]+= \($/.test(member.lines[0])) {
 		return /^[^=]+= (.+)$/.exec(joined(member.lines))?.[1];
 	}
