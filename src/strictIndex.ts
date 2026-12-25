@@ -431,6 +431,11 @@ export function isTypeCalled(entry: Entry, calls: string[], types: StrictType[])
 		: method.parameters.filter((parameter) => !parameter.optional).length > count;
 }
 
+/** Type of a member or method entry accessed on receiver without extra indexing brackets. */
+export function entryType(entry: Entry, receiver: Resolved, types: StrictType[]): Resolved | undefined {
+	return entryResolved(entry, receiver, [], types, 0);
+}
+
 /** What entry of receiver gives, brackets which are no arguments take an element: `Sprites(1)`, `Tower(1, kind)(2)`. */
 function entryResolved(entry: Entry, receiver: Resolved, calls: string[], types: StrictType[], depth: number): Resolved | undefined {
 	return entry.method ? elementAfter(returned(entry.method, receiver, types), calls.slice(entry.method.parameters.length > 0 ? 1 : 0),

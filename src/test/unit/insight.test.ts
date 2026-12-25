@@ -1,8 +1,8 @@
 import * as assert from 'assert';
 import {
-	calledMethods, constructors, expectedType, fits, inlayHints, memberTooltip, semanticTokens, typeText
+	calledMethods, constructors, expectedType, fits, fitsEntry, fitsType, inlayHints, memberTooltip, semanticTokens, typeText
 } from '../../insightModel';
-import { parseType, scopeAt, StrictType } from '../../strictIndex';
+import { membersOf, parseType, scopeAt, StrictType } from '../../strictIndex';
 import { list, types } from './strictIndex.test';
 
 const iterator = parseType('C:/Strict/Iterator.strict',
@@ -104,6 +104,13 @@ suite('insight', () => {
 			fits(name, expected, scope(9)));
 		assert.deepStrictEqual(['Number', 'Boolean', 'List(Number)', 'Shifts'].map(fitting),
 			[['offset', 'numbers.First'], ['true'], ['numbers'], ['Shifts']]);
+		assert.deepStrictEqual([fitsType('Shifts', 'Shifts'), fitsType('List', 'List(Number)'), fitsType('Boolean', 'Boolean')],
+			[true, false, true]);
+		const numberEntry = membersOf({ type: shifts }, all).find((entry) => entry.name === 'numbers')!;
+		const shiftedEntry = membersOf({ type: shifts }, all).find((entry) => entry.name === 'Shifted')!;
+		assert.deepStrictEqual([fitsEntry(numberEntry, { type: shifts }, 'List(Number)', all),
+			fitsEntry(shiftedEntry, { type: shifts }, 'Number', all), fitsEntry(shiftedEntry, { type: shifts }, 'Boolean', all)],
+			[true, true, false]);
 	});
 
 	test('constructors are the from methods and the members without constants and traits, computed methods are no trait', () => {

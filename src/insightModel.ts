@@ -2,7 +2,7 @@ import { sameType } from './implementations';
 import { argumentAt } from './navigationModel';
 import { normalizeFsPath } from './paths';
 import {
-	callBefore, chainBefore, Entry, introducedLocal, isTrait, memberResolved, membersOf, packageBefore, resolve, Resolved, Scope, scopeAt, statementBefore,
+	callBefore, chainBefore, Entry, entryType, introducedLocal, isTrait, memberResolved, membersOf, packageBefore, resolve, Resolved, Scope, scopeAt, statementBefore,
 	StrictMember, StrictMethod, StrictType, typeNamed
 } from './strictIndex';
 
@@ -135,6 +135,15 @@ export function expectedType(before: string, scope: Scope, line: number): string
 export function fits(expression: string, expected: string | undefined, scope: Scope): boolean {
 	const resolved = expected ? resolve(expression, scope) : undefined;
 	return resolved !== undefined && sameType(typeText(resolved), expected!);
+}
+
+export function fitsEntry(entry: Entry, receiver: Resolved, expected: string | undefined, types: StrictType[]): boolean {
+	const resolved = expected ? entryType(entry, receiver, types) : undefined;
+	return resolved !== undefined && sameType(typeText(resolved), expected!);
+}
+
+export function fitsType(typeName: string, expected: string | undefined): boolean {
+	return expected !== undefined && sameType(typeName, expected);
 }
 
 // Ambiguous overloads require an exact literal type match; numeric literals do not match Byte parameters.

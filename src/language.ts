@@ -7,7 +7,7 @@ import {
 	implementationCandidates, passingBodies, pendingTests, sharedRun, SharedRun
 } from './implementations';
 import { registerInsight } from './insight';
-import { calledMethods, expectedType, fits, memberTooltip, typeText } from './insightModel';
+import { calledMethods, expectedType, fits, fitsEntry, fitsType, memberTooltip, typeText } from './insightModel';
 import { registerNavigation } from './navigation';
 import { definitionAt, memberAt, nativeImplementation, passedAt } from './navigationModel';
 import { besideProjects, compilerFile, displayPath, projectFolder, strictDocumentSelector } from './paths';
@@ -118,14 +118,14 @@ export class StrictLanguage implements vscode.Disposable {
 		if (before.endsWith('.')) {
 			const chain = chainBefore(statementBefore(document.getText().split(/\r?\n/), position.line, before.length - 1));
 			const receiver = resolve(chain, scope);
-			return receiver ? ranked(unique(membersOf(receiver, scope.types)).map((entry) =>
-				entryItem(entry, scope.types, this.root(), receiver.isType)), `${chain}.`, expected, scope)
+			return receiver ? unique(membersOf(receiver, scope.types)).map((entry) =>
+				promoted(entryItem(entry, scope.types, this.root(), receiver.isType), fitsEntry(entry, receiver, expected, scope.types)))
 				: anyMethodItems(scope.types.filter((type) => !type.beside));
 		}
 		const root = this.root();
 		const typeItems = unique(scope.types.map((type) => ({ owner: type, name: type.name }))).map((entry) => {
-			const completion = item(entry.name, vscode.CompletionItemKind.Class, relativeFile(entry.owner.file, root),
-				entry.owner.beside ? '4' : '2');
+			const completion = promoted(item(entry.name, vscode.CompletionItemKind.Class, relativeFile(entry.owner.file, root),
+				entry.owner.beside ? '4' : '2'), fitsType(entry.name, expected));
 			documentations.set(completion, () => appendType(new vscode.MarkdownString(), entry.owner, scope.types, root));
 			return completion;
 		});
@@ -142,15 +142,20 @@ export class StrictLanguage implements vscode.Disposable {
 		const ownMembers = membersOf({ type: scope.own }, scope.types).filter((entry) => entry.owner === scope.own);
 		const hasLogger = scope.method?.parameters.some((parameter) => parameter.name === 'logger') === true ||
 			scope.own.members.some((member) => member.name === 'logger');
-		return ranked([
-			...(scope.method?.parameters ?? []).map((parameter) =>
-				item(parameter.name, vscode.CompletionItemKind.Variable, `${parameter.name} ${parameter.type}`, '0')),
-			...[...scope.locals.keys()].map((name) => item(name, vscode.CompletionItemKind.Variable, 'local', '0')),
-			...scope.method && !hasLogger ? [item('logger', vscode.CompletionItemKind.Variable, 'logger Logger', '0')] : [],
-			...ownMembers.map((entry) => entryItem(entry, scope.types, root)),
-			...['value', 'index', 'true', 'false', ...keywords].map((name) => item(name, vscode.CompletionItemKind.Keyword, '', '3')),
+		const ownReceiver = { type: scope.own };
+		return [
+			...ranked([
+				...(scope.method?.parameters ?? []).map((parameter) =>
+					item(parameter.name, vscode.CompletionItemKind.Variable, `${parameter.name} ${parameter.type}`, '0')),
+				...[...scope.locals.keys()].map((name) => item(name, vscode.CompletionItemKind.Variable, 'local', '0')),
+				...scope.method && !hasLogger ? [item('logger', vscode.CompletionItemKind.Variable, 'logger Logger', '0')] : [],
+				...['value', 'index'].map((name) => item(name, vscode.CompletionItemKind.Keyword, '', '3'))
+			], expected, scope),
+			...ownMembers.map((entry) => promoted(entryItem(entry, scope.types, root), fitsEntry(entry, ownReceiver, expected, scope.types))),
+			...['true', 'false'].map((name) => promoted(item(name, vscode.CompletionItemKind.Keyword, '', '3'), fitsType('Boolean', expected))),
+			...[...keywords].map((name) => item(name, vscode.CompletionItemKind.Keyword, '', '3')),
 			...typeItems
-		], '', expected, scope);
+		];
 	}
 
 	private find(document: vscode.TextDocument, position: vscode.Position): (Found & { range: vscode.Range }) | undefined {
@@ -324,11 +329,18 @@ function withArguments(completion: vscode.CompletionItem, name: string, paramete
 	return completion;
 }
 
-function ranked(items: vscode.CompletionItem[], prefix: string, expected: string | undefined, scope: Scope):
-	vscode.CompletionItem[] {
-	items.filter((completion) => fits(`${prefix}${completion.label}`, expected, scope)).forEach((completion) =>
-		completion.sortText = `!${completion.sortText}`);
-	return items;
+function promoted(completion: vscode.CompletionItem, matches: boolean): vscode.CompletionItem {
+	if (matches) {
+		completion.sortText = `!${completion.sortText}`;
+	}
+	return completion;
+}
+
+function ranked(items: vscode.CompletionItem[], expected: string | undefined, scope: Scope): vscode.CompletionItem[] {
+	if (!expected) {
+		return items;
+	}
+	return items.map((completion) => promoted(completion, fits(String(completion.label), expected, scope)));
 }
 
 function anyMethodItems(types: StrictType[]): vscode.CompletionItem[] {
