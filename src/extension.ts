@@ -24,7 +24,7 @@ import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDisc
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
 import { atMostEvery, inSlices, manyAtOnce } from './slices';
 import { rememberClient, stopOwnServers } from './strictServers';
-import { detectedTasks, nativeGame, runTargets, StrictTask, taskCommand } from './tasks';
+import { buildPlatforms, detectedTasks, nativeGame, runTargets, StrictTask, taskCommand } from './tasks';
 
 const notFound = `${strictNotFound} (restart VS Code after changing PATH), or set strict.root`;
 let output: vscode.OutputChannel;
@@ -109,10 +109,7 @@ export function activate(context: vscode.ExtensionContext):
 			}
 		}),
 		vscode.commands.registerCommand('strict-vscode-client.buildPlatform', async (uri?: vscode.Uri) => {
-			const platforms = [{ label: 'Web', args: ['web'] }, { label: 'Android', args: ['android'] },
-				...(process.platform === 'win32' ? [{ label: 'Windows', args: ['windows'] },
-					{ label: 'Windows + Linux', args: [] }] : [{ label: process.platform === 'darwin' ? 'macOS' : 'Linux', args: [] }])];
-			const selected = await vscode.window.showQuickPick(platforms, { title: 'Build for platform' });
+			const selected = await vscode.window.showQuickPick(buildPlatforms(), { title: 'Build for platform' });
 			if (selected) { await runFile(uri, selected.args, 'build'); }
 		}),
 		vscode.commands.registerCommand('strict-vscode-client.buildNative', (uri?: vscode.Uri) => runFile(uri, [], 'build')),

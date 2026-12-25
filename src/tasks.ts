@@ -59,3 +59,19 @@ export function nativeGame(file: string): { file: string; cwd: string } | undefi
 	if (process.platform !== 'win32' || !fs.existsSync(path.join(cwd, 'Content'))) { return; }
 	return { file: path.join(cwd, path.basename(file, '.strict') + '.exe'), cwd };
 }
+
+/** Platform and mode choices for `Strict: Build for Platform...`, matching `strict build` options. */
+export function buildPlatforms(platform = process.platform): Array<{ label: string; description: string; args: string[] }> {
+	return [
+		{ label: 'Web', description: 'Build .html, .js and .wasm for the browser', args: ['web'] },
+		{ label: 'Web (Fast Edit)', description: 'Faster unoptimized web build to try an edit', args: ['web', 'edit'] },
+		{ label: 'Android', description: 'Build arm64-v8a shared library and stage Release/Android', args: ['android'] },
+		...(platform === 'darwin' ? [{ label: 'iOS', description: 'Build arm64 iOS static archive and stage Release/iOS', args: ['ios'] }] : []),
+		{ label: 'Fast (CPU only)', description: 'Quick local build, GPU loops run on the CPU', args: ['fast'] },
+		{ label: 'Library (Shared + C#)', description: 'Build a shared library and C# binding', args: ['library'] },
+		...(platform === 'win32'
+			? [{ label: 'Windows', description: 'Release build for Windows', args: ['windows'] },
+				{ label: 'Windows + Linux', description: 'Build for Windows and Linux through WSL', args: [] }]
+			: [{ label: platform === 'darwin' ? 'macOS' : 'Linux', description: 'Native build for this platform', args: [] }])
+	];
+}

@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { detectedTasks, nativeGame, runMethods, runTargets, taskCommand } from '../../tasks';
+import { buildPlatforms, detectedTasks, nativeGame, runMethods, runTargets, taskCommand } from '../../tasks';
 
 suite('tasks', () => {
 	test('native game runs where strict build delivers it, beside its source and Content', () => {
@@ -43,6 +43,13 @@ suite('tasks', () => {
 
 	teardown(() => {
 		fs.rmSync(tempRoot, { recursive: true, force: true });
+	});
+
+	test('buildPlatforms includes web edit, fast, library, iOS on macOS and platform defaults', () => {
+		const argsOf = (platform: NodeJS.Platform) => buildPlatforms(platform).map((item) => item.args);
+		assert.deepStrictEqual(argsOf('win32'), [['web'], ['web', 'edit'], ['android'], ['fast'], ['library'], ['windows'], []]);
+		assert.deepStrictEqual(argsOf('darwin'), [['web'], ['web', 'edit'], ['android'], ['ios'], ['fast'], ['library'], []]);
+		assert.deepStrictEqual(argsOf('linux'), [['web'], ['web', 'edit'], ['android'], ['fast'], ['library'], []]);
 	});
 
 	test('taskCommand runs in the project with / paths and the base types before arguments, update in its folder', () => {

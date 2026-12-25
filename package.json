@@ -143,7 +143,7 @@
           {
             "id": "build",
             "title": "Build",
-            "description": "**Build Native** above `Run` (or **Strict: Build Native Executable**) runs the tests, then builds a native executable next to the file, on Windows also one for Linux through WSL.",
+            "description": "**Build Native** above `Run` (or **Strict: Build Native Executable**) builds a native executable next to the file (testing edits automatically, on Windows also building for Linux through WSL).",
             "media": {
               "markdown": "media/build.md"
             },
