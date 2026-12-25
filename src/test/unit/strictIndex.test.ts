@@ -231,4 +231,37 @@ suite('strict index', () => {
 		const artScope = scopeAt([art, imageContent, list, text], art, ['Last ImageContent', '\textras.First'], 1);
 		assert.strictEqual(resolve('extras.First', artScope)?.type.name, 'ImageContent');
 	});
+
+	test('parseType and resolve handle exact/slow/native/with Step headers, mutable parameters, nameless package members and or-types', () => {
+		const anyType = parseType('C:/Strict/Any.strict', 'to Text\n\t""');
+		const size = parseType('C:/Strict/Math/Size.strict', 'has Width Number');
+		const lines = [
+			'has Math/Size',
+			'has parent Vector2 or None',
+			'has amount Number with Step 0.01',
+			'Scale(mutable numbers, factor Number with Step 0.01 Floor) Number with Step 0.01 exact',
+			'\tnumbers.First * factor',
+			'Find Vector2 or Error slow exact',
+			'\tparent',
+			'Either Boolean or Text native exact',
+			'\t"ok"',
+			'Use Number',
+			'\tSize.Width + parent.X + Scale((1), 2) + Find.X'
+		];
+		const modern = parseType('C:/Code/Modern.strict', lines.join('\n'));
+		assert.deepStrictEqual(modern.members.map((member) => [member.name, member.type]), [
+			['Size', 'Math/Size'], ['parent', 'Vector2 or None'], ['amount', 'Number']
+		]);
+		assert.deepStrictEqual(modern.methods.map((method) => [method.name, method.returns, method.parameters.map((p) => `${p.name}:${p.type}`)]), [
+			['Scale', 'Number', ['numbers:Numbers', 'factor:Number']],
+			['Find', 'Vector2 or Error', []],
+			['Either', 'Boolean or Text', []],
+			['Use', 'Number', []]
+		]);
+		const all = [modern, anyType, size, ...types];
+		const scope = scopeAt(all, modern, lines, 10);
+		assert.deepStrictEqual(['Size', 'Size.Width', 'parent', 'parent.X', 'Scale((1), 2)', 'Find', 'Find.X', 'Either'].map(
+			(expr) => resolve(expr, scope)?.type.name),
+		['Size', 'Number', 'Vector2', 'Number', 'Number', 'Vector2', 'Number', 'Any']);
+	});
 });

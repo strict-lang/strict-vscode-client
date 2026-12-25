@@ -99,10 +99,13 @@ suite('decorations', () => {
 		assert.deepStrictEqual([testRule('Add(a Number) Number', 250), testRule('Add(a Number) Number', 50),
 			testRule('Loaded(path Text) Moss slow', 917), testRule('Loaded(path Text) Moss slow', 1500),
 			testRule('Loaded(path Text) Moss slow', 4), testRule('Loaded(path Text) Moss slow', 80),
-			testRule('Generated(model Text) Numbers native', 239000)],
+			testRule('Generated(model Text) Numbers native', 239000),
+			testRule('Step(a Number) Number exact', 250),
+			testRule('Step(a Number) Number slow exact', 917),
+			testRule('Step(a Number) Number native exact', 239000)],
 			['250ms: mark the method slow', undefined, '917ms: from 500 ms on mark the method native',
 				'1.5s: over 1 s, mark the method native', '4.0ms: under 10 ms, remove slow unless it does file, process or network IO',
-				undefined, undefined]);
+				undefined, undefined, '250ms: mark the method slow', '917ms: from 500 ms on mark the method native', undefined]);
 	});
 
 	test('slow marker tells the time before a slowdown', () => {

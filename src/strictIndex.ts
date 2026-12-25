@@ -62,8 +62,10 @@ export function parseType(file: string, text: string): StrictType {
 			endLine++;
 		}
 		const memberLines = endLine > line ? lines.slice(line, endLine + 1) : undefined;
-		members.push({ name: match[2], type: declaredType(match[2], match[3] ?? '', name, members, memberLines), line,
-			text: lines[line], ...memberLines ? { lines: memberLines } : {} });
+		const slash = match[2].lastIndexOf('/');
+		const memberName = slash >= 0 ? match[2].slice(slash + 1) : match[2];
+		const memberType = slash >= 0 ? match[2] : declaredType(memberName, match[3] ?? '', name, members, memberLines);
+		members.push({ name: memberName, type: memberType, line, text: lines[line], ...memberLines ? { lines: memberLines } : {} });
 		line = endLine;
 	}
 	const methods = discoverStrictTests(source).filter((method) => !/^[()[\]]/.test(method.header)).map((method): StrictMethod => {
@@ -81,11 +83,11 @@ export function parseType(file: string, text: string): StrictType {
 			rest = rest.slice(close + 1);
 		}
 		const tests = method.tests.map((test) => test.expression);
-		const returns = rest.replace(/\s(slow|native)\s*$/, '').trim();
+		const returns = rest.replace(/(?:\s+(?:slow|native|exact))+\s*$/, '').replace(/\s+with\s+.+$/, '').trim();
 		return {
 			name: methodName, header, line: method.lineNumber, endLine, returns: returns.startsWith('=') ? '' : returns,
 			parameters: parameters.map((parameter) => {
-				const [parameterName, ...typeAndDefault] = parameter.split(' ');
+				const [parameterName, ...typeAndDefault] = parameter.replace(/^mutable\s+/, '').split(' ');
 				const typeText = typeAndDefault.join(' ');
 				const type = declaredType(parameterName, typeText, name, members);
 				return { name: parameterName, type, optional: typeText.includes('= '), ...typeText.startsWith('= ') ? { value: typeText.slice(2) } : {} };
@@ -96,10 +98,16 @@ export function parseType(file: string, text: string): StrictType {
 	return { name, file, members, methods };
 }
 
-/** The type written at the start of text, `List(List(Number))` in `List(List(Number)) = 5`. */
+/** The type written at the start of text, `List(List(Number))` in `List(List(Number)) = 5`, or `Number or Text`. */
 function explicitType(text: string): string | undefined {
 	const name = /^[A-Z][\w/]*/.exec(text)?.[0];
-	return name && (text[name.length] === '(' ? text.slice(0, name.length + closingBracket(text.slice(name.length)) + 1) : name);
+	if (!name) {
+		return undefined;
+	}
+	const first = text[name.length] === '(' ? text.slice(0, name.length + closingBracket(text.slice(name.length)) + 1) : name;
+	const orMatch = /^ or (.+)$/.exec(text.slice(first.length));
+	const second = orMatch ? explicitType(orMatch[1]) : undefined;
+	return second ? `${first} or ${second}` : first;
 }
 
 function declaredType(name: string, rest: string, own: string, members: StrictMember[], memberLines?: string[]): string {
@@ -145,9 +153,17 @@ export function splitArguments(text: string): string[] {
 }
 
 /** `Numbers` and `List(Number)` are lists of Number, `Mutable(Number)` is used as a Number, `Frozen/Level` the type in that
- * package, the nearest one when it is unknown. */
+ * package, `Number or Error` / `Context or None` resolves to its value type, `Boolean or Text` to Any. */
 export function typeNamed(typeText: string, types: StrictType[]): Resolved | undefined {
 	const generic = /^([\w/]+)\((.+)\)$/.exec(typeText);
+	if (!generic && typeText.includes(' or ')) {
+		const parts = typeText.split(' or ').map((part) => part.trim()).filter(Boolean);
+		const values = parts.filter((part) => part !== 'Error' && part !== 'None');
+		if (values.length === 1) {
+			return typeNamed(values[0], types);
+		}
+		return typeNamed('Any', types) ?? (values[0] ? typeNamed(values[0], types) : undefined);
+	}
 	const base = (generic?.[1] ?? typeText).replace(/^.*\//, '');
 	if ((base === 'Mutable' || base === 'Slow') && generic) {
 		return typeNamed(generic[2], types);
