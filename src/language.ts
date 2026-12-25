@@ -27,6 +27,7 @@ type Found = { entries: Entry[]; type?: StrictType; line?: number; text?: string
  * the Strict folder; selected unfinished methods get suggestions, `strict check` reports duplicate bodies. */
 export class StrictLanguage implements vscode.Disposable {
 	private readonly runs = new Map<string, SharedRun>();
+	private readonly parsedDocuments = new Map<string, { version: number; all: StrictType[]; own: StrictType; types: StrictType[] }>();
 	private readonly disposables: vscode.Disposable[];
 	private isDisposed = false;
 	/** Every language feature works, VS Code asks them for the open files then. */
@@ -98,8 +99,19 @@ export class StrictLanguage implements vscode.Disposable {
 	}
 
 	private types(document: vscode.TextDocument): { own: StrictType; types: StrictType[] } {
+		const all = this.allTypes();
+		const key = document.uri.toString();
+		const cached = this.parsedDocuments.get(key);
+		if (cached && cached.version === document.version && cached.all === all) {
+			return cached;
+		}
 		const own = parseType(document.fileName, document.getText());
-		return { own, types: typesKnownTo(own, this.allTypes()) };
+		const entry = { version: document.version, all, own, types: typesKnownTo(own, all) };
+		if (this.parsedDocuments.size > 32) {
+			this.parsedDocuments.delete(this.parsedDocuments.keys().next().value!);
+		}
+		this.parsedDocuments.set(key, entry);
+		return entry;
 	}
 
 	private scope(document: vscode.TextDocument, line: number, withLine = false): Scope {

@@ -19,7 +19,7 @@ export type Local = { keyword: string; expression: string; loops: string[]; part
 /** `part` is the position of the name in `for width, height in sizes`, naming the parts of each element. */
 export type Declared = { keyword: string; name: string; expression: string; part?: number };
 export type Scope = { types: StrictType[]; own: StrictType; method?: StrictMethod;
-	locals: Map<string, Local>; loops: string[] };
+	locals: Map<string, Local>; loops: string[]; resolvedLocals?: Map<Local, Resolved | undefined> };
 
 const memberLine = /^(has|constant|mutable) (\S+)(?: (.*))?$/;
 /** Lines looked back for the start of a statement, longer ones are tables. */
@@ -35,6 +35,8 @@ const visibleCache = new WeakMap<StrictType[], Map<string, StrictType[]>>();
 const entriesCache = new WeakMap<StrictType, Entry[]>();
 const lentCache = new WeakMap<StrictType[], Map<StrictMember, StrictType | undefined>>();
 const beingLent = new Set<StrictMember>();
+const resolvedMemberCache = new WeakMap<StrictType[], Map<StrictMember, Resolved | undefined>>();
+const resolvingMembers = new Set<StrictMember>();
 const folderCache = new WeakMap<StrictType, string[]>();
 const membersCache = new WeakMap<StrictType[], Map<StrictType, Entry[]>>();
 const namedCache = new WeakMap<StrictType[], Map<string, StrictType>>();
@@ -317,7 +319,63 @@ export function scopeAt(types: StrictType[], own: StrictType, lines: string[], l
 			loops.push({ indent, iterable: text.trim().slice(4) });
 		}
 	});
-	return { types, own, method, locals, loops: iterables() };
+	return { types, own, method, locals, loops: iterables(), resolvedLocals: new Map() };
+}
+
+/** Before-line and with-line scopes for every line in [from, to], scanning each method once instead of per line. */
+export function scopesOf(types: StrictType[], own: StrictType, lines: string[], from = 0, to = lines.length - 1):
+	Array<{ before: Scope; withLine: Scope }> {
+	const count = Math.max(0, to - from + 1);
+	const result = new Array<{ before: Scope; withLine: Scope }>(count);
+	const empty: Scope = { types, own, locals: new Map(), loops: [] };
+	for (let index = 0; index < count; index++) {
+		result[index] = { before: empty, withLine: empty };
+	}
+	for (const method of own.methods) {
+		if (method.endLine < from || method.line >= to) {
+			continue;
+		}
+		const resolvedLocals = new Map<Local, Resolved | undefined>();
+		let locals = new Map<string, Local>();
+		const loops: Array<{ indent: number; iterable: string }> = [];
+		const iterables = () => loops.map((loop) => loop.iterable);
+		const limit = Math.min(method.endLine, to);
+		for (let start = method.line + 1; start <= limit;) {
+			let next = start + 1;
+			for (let open = bracketBalance(lines[start]); open > 0 && next <= method.endLine; next++) {
+				open += bracketBalance(lines[next]);
+			}
+			const text = joined(lines.slice(start, next));
+			const indent = /^\t*/.exec(text)![0].length;
+			while (text && loops.length > 0 && loops[loops.length - 1].indent >= indent) {
+				loops.pop();
+			}
+			const currentLoops = iterables();
+			const known = localsOf(text);
+			const introduced = known.length > 1 ? known
+				: introducedLocal(text, { types, own, method, locals, loops: currentLoops, resolvedLocals }) ?? [];
+			const added = [introduced].flat();
+			const nextLocals = added.length > 0 ? new Map(locals) : locals;
+			if (added.length > 0) {
+				added.forEach((local) => nextLocals.set(local.name, { keyword: local.keyword, expression: local.expression,
+					loops: currentLoops, part: local.part }));
+			}
+			const beforeScope: Scope = { types, own, method, locals: known.length > 1 ? nextLocals : locals, loops: currentLoops, resolvedLocals };
+			const withLineScope: Scope = added.length > 0 && known.length <= 1
+				? { types, own, method, locals: nextLocals, loops: currentLoops, resolvedLocals } : beforeScope;
+			const firstLine = Math.max(start, from);
+			const lastLine = Math.min(next - 1, to);
+			for (let line = firstLine; line <= lastLine; line++) {
+				result[line - from] = { before: beforeScope, withLine: withLineScope };
+			}
+			locals = nextLocals;
+			if (added.length === 0 && /^\t+for\b/.test(text)) {
+				loops.push({ indent, iterable: text.trim().slice(4) });
+			}
+			start = next;
+		}
+	}
+	return result;
 }
 
 /** The statements from first to the one starting at last as one line each. */
@@ -452,16 +510,35 @@ function elementAfter(resolved: Resolved | undefined, indices: string[], types: 
 }
 
 export function memberResolved(member: StrictMember, own: StrictType, types: StrictType[], depth = 0): Resolved | undefined {
-	const initializer = memberInitializer(member);
-	const isDerived = /^\w+ \w+ = /.test(member.text) && !isConstructor(initializer);
-	if ((isDerived || !member.type || !typeNamed(member.type, types)) && initializer && depth <= 20) {
-		const scope: Scope = { types: visibleFrom(own.file, types), own, locals: new Map(), loops: [] };
-		const resolved = resolve(initializer, scope, depth + 1);
-		if (resolved) {
-			return resolved;
-		}
+	const root = visibleOf.get(types) ?? types;
+	let cache = resolvedMemberCache.get(root);
+	if (cache?.has(member)) {
+		return cache.get(member);
 	}
-	return member.type ? typeNamed(member.type, types) : undefined;
+	if (resolvingMembers.has(member)) {
+		return member.type ? typeNamed(member.type, types) : undefined;
+	}
+	resolvingMembers.add(member);
+	let result: Resolved | undefined;
+	try {
+		const initializer = memberInitializer(member);
+		const isDerived = /^\w+ \w+ = /.test(member.text) && !isConstructor(initializer);
+		if ((isDerived || !member.type || !typeNamed(member.type, types)) && initializer && depth <= 20) {
+			const scope: Scope = { types: visibleFrom(own.file, types), own, locals: new Map(), loops: [] };
+			result = resolve(initializer, scope, depth + 1);
+		}
+		result ??= member.type ? typeNamed(member.type, types) : undefined;
+	} finally {
+		resolvingMembers.delete(member);
+	}
+	if (depth <= 12) {
+		if (!cache) {
+			cache = new Map();
+			resolvedMemberCache.set(root, cache);
+		}
+		cache.set(member, result);
+	}
+	return result;
 }
 
 /** `Vector2(1, 2)`, not `Vector2(1, 2).Length` or `List(Vector2) + position`. */
@@ -701,10 +778,24 @@ function resolveFirst(segment: string, scope: Scope, depth: number): Resolved | 
 			(parameter.value ? instance(resolve(parameter.value, { ...scope, method: undefined, locals: new Map() }, depth + 1)) : undefined)
 		: ownMember ? memberResolved(ownMember, scope.own, scope.types, depth + 1)
 		: name === 'logger' && scope.method ? typeNamed('Logger', scope.types) : undefined;
-	const local = scope.locals.get(name);
-	const localType = local && resolve(local.expression, { ...scope, loops: local.loops }, depth + 1);
-	const element = local?.keyword === 'for' ? iterated(localType, scope.types) : localType;
-	const value = declared ?? (local?.part === undefined ? element : partOf(element, local.part, scope.types, depth));
+	const local = declared ? undefined : scope.locals.get(name);
+	let value = declared;
+	if (local) {
+		const cache = scope.resolvedLocals;
+		if (cache?.has(local)) {
+			value = cache.get(local);
+		} else {
+			cache?.set(local, undefined);
+			const localType = resolve(local.expression, { ...scope, loops: local.loops }, depth + 1);
+			const element = local.keyword === 'for' ? iterated(localType, scope.types) : localType;
+			value = local.part === undefined ? element : partOf(element, local.part, scope.types, depth);
+			if (depth <= 12) {
+				cache?.set(local, value);
+			} else {
+				cache?.delete(local);
+			}
+		}
+	}
 	if (value) {
 		return elementAfter(value, calls, scope.types);
 	}

@@ -2,7 +2,7 @@ import { sameType } from './implementations';
 import { argumentAt } from './navigationModel';
 import { normalizeFsPath } from './paths';
 import {
-	callBefore, chainBefore, Entry, entryType, introducedLocal, isTrait, memberResolved, membersOf, packageBefore, resolve, Resolved, Scope, scopeAt, statementBefore,
+	callBefore, chainBefore, Entry, entryType, introducedLocal, isTrait, memberResolved, membersOf, packageBefore, resolve, Resolved, Scope, scopesOf, statementBefore,
 	StrictMember, StrictMethod, StrictType, typeNamed
 } from './strictIndex';
 
@@ -17,15 +17,17 @@ const names = /"(?:[^"\\]|\\.)*"|\d+(?:\.\d+)?|([A-Za-z_]\w*)/g;
 /** ` Type` after a let (`name =`), `constant`, `mutable` and `for x in` names, the parameter or member name before an
  * argument like `Clamp(minimum 0.5)` or `Range(Start 1, ExclusiveEnd level)`. */
 export function inlayHints(lines: string[], own: StrictType, types: StrictType[], from = 0, to = lines.length - 1): Hint[] {
+	const scopes = scopesOf(types, own, lines, from, to);
+	const methodHeaders = new Set(own.methods.map((method) => method.line));
 	return lines.slice(from, to + 1).flatMap((text, offset) => {
 		const line = from + offset;
-		const scope = scopeAt(types, own, lines, line, true);
-		const declared = introducedLocal(text, scopeAt(types, own, lines, line));
+		const { before: beforeScope, withLine: scope } = scopes[offset];
+		const declared = introducedLocal(text, beforeScope);
 		const local = declared && resolve(declared.name, scope);
 		const head = declared ? declared.keyword === 'let' ? declared.name : `${declared.keyword} ${declared.name}` : '';
 		const at = declared ? text.indexOf(head) : -1;
 		const end = at < 0 ? 0 : at + head.length;
-		const isMethodHeader = own.methods.some((method) => method.line === line);
+		const isMethodHeader = methodHeaders.has(line);
 		return [...local ? [{ line, character: end, label: ` ${typeText(local)}`, parameter: false }] : [],
 			...isMethodHeader ? [] : calls(text).flatMap((call) => {
 				const methods = calledMethods(call.callee, scope).filter((method) =>
@@ -72,10 +74,18 @@ function withMemberType(line: string, typeName: string): string {
 /** Every name that resolves: types (defaultLibrary from the Strict folder), methods, members, parameters and locals, with
  * the test modifier on test lines. */
 export function semanticTokens(lines: string[], own: StrictType, types: StrictType[], root = ''): Token[] {
-	const ownEntries = membersOf({ type: own }, types);
+	const ownEntries = new Map<string, Entry>();
+	for (const entry of membersOf({ type: own }, types)) {
+		if (!ownEntries.has(entry.name)) {
+			ownEntries.set(entry.name, entry);
+		}
+	}
+	const methodHeaders = new Map(own.methods.map((method) => [method.line, method]));
+	const scopes = scopesOf(types, own, lines);
 	return lines.flatMap((text, line) => {
-		const scope = scopeAt(types, own, lines, line, true);
-		scope.method ??= own.methods.find((method) => method.line === line);
+		const baseScope = scopes[line].withLine;
+		const headerMethod = baseScope.method ? undefined : methodHeaders.get(line);
+		const scope = headerMethod ? { ...baseScope, method: headerMethod } : baseScope;
 		const test = scope.method && line > scope.method.line && line <= scope.method.line + scope.method.tests.length
 			? ['test'] : [];
 		return [...text.matchAll(names)].flatMap((match) => {
@@ -92,14 +102,14 @@ export function semanticTokens(lines: string[], own: StrictType, types: StrictTy
 }
 
 /** Token type and modifiers of name, undefined when it does not resolve. */
-function tokenOf(name: string, before: string, scope: Scope, ownEntries: Entry[], root: string): string[] | undefined {
+function tokenOf(name: string, before: string, scope: Scope, ownEntries: Map<string, Entry>, root: string): string[] | undefined {
 	if (before.endsWith('.')) {
 		const receiver = resolve(chainBefore(before.slice(0, -1)), scope);
 		const entry = receiver && membersOf(receiver, scope.types).find((candidate) => candidate.name === name);
 		return entry ? entryToken(entry) : undefined;
 	}
 	const local = scope.locals.get(name);
-	const entry = ownEntries.find((candidate) => candidate.name === name);
+	const entry = ownEntries.get(name);
 	const packages = packageBefore(before);
 	const type = /^[A-Z]/.test(name) ? typeNamed(packages + name, scope.types)?.type : undefined;
 	return packages && type ? typeToken(type, root)

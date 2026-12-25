@@ -1,6 +1,5 @@
 # Open faults
 
-- Inlay hints (314.4–488.7 ms full file) and semantic tokens (91.5–106.3 ms) exceed 200 ms while typing on `DeltaEngine/Games/TorinsDefense/Renderer.strict` because `memberResolved()` and local variables are never cached, `scopeAt()` is recomputed from scratch per line (twice per line in `inlayHints`), and `StrictLanguage.types()` rebuilds `typesKnownTo()` on every provider call.
 - Finding references or renaming type `Battle` in DeltaEngine takes 6,472.6 ms because `typeHits` runs `memberHits` across all 2,165 files for every file with a member named after the type, and renaming a local variable reads all 2,165 workspace files from disk instead of only its own file.
 - Formatting unsaved or untitled files never runs `strict format` because `canonical()` passes `-` on stdin, which `strict format` ignores and reads the old file from disk instead.
 - `UnusedMemberMustBeRemoved` quick fix ("Remove unused ...") and faded name range are broken because Strict now appends `, capitalize it when other types use it` to the member name.

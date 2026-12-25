@@ -35,6 +35,25 @@ suite('insight', () => {
 		assert.ok(asked <= 10 * others.length, `${asked} names of ${others.length} types`);
 	});
 
+	test('inlayHints and semanticTokens stay fast on a large file with chained constants and locals', () => {
+		const chained = [
+			'has numbers',
+			...Array.from({ length: 20 }, (_, index) => `constant Step${index} = ${index === 0 ? 'Vector2(1, 2)' : `Step${index - 1}.Normalize`}`),
+			'Compute(offset Number) Number',
+			'\tfirst = Step19.X + offset',
+			...Array.from({ length: 25 }, (_, index) => `\tlocal${index} = ${index === 0 ? 'first' : `local${index - 1}`}.Clamp(0, Step19.X)`),
+			'\tlocal24 + Step19.X'
+		];
+		const large = parseType('C:/Code/Large.strict', chained.join('\n'));
+		const workspace = [large, ...all];
+		const start = performance.now();
+		const hints = inlayHints(chained, large, workspace);
+		const tokens = semanticTokens(chained, large, workspace, 'C:/Strict');
+		assert.ok(hints.length > 40, String(hints.length));
+		assert.ok(tokens.length > 100, String(tokens.length));
+		assert.ok(performance.now() - start < 200, 'inlayHints + semanticTokens exceeded 200 ms');
+	});
+
 	test('inlayHints show types of locals and loop variables, parameter and member names without colons', () => {
 		const rangeLines = [
 			'Pilot(level Number) Number',
