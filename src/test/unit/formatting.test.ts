@@ -1,5 +1,9 @@
 import * as assert from 'assert';
-import { formatted, printed } from '../../formatting';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { canonicalFormat, formatted, printed } from '../../formatting';
+import { findStrictRoot } from '../../paths';
 
 suite('formatting', () => {
 	test('formatted indents with tabs, removes trailing whitespace and blank lines in methods and at the end', () => {
@@ -29,5 +33,24 @@ suite('formatting', () => {
 
 	test('formatted only changes the lines of the range and keeps the line endings', () => {
 		assert.strictEqual(formatted('Doubled Number\r\n  1 is 1  \r\n\r\n\t2 ', 1, 2), 'Doubled Number\r\n\t1 is 1\r\n\t2 ');
+	});
+
+	test('canonicalFormat formats unsaved and untitled code with strict format instead of reading stale disk content', async function () {
+		const root = findStrictRoot(undefined, [], path.resolve(__dirname, '../../..'));
+		if (!root) {
+			this.skip();
+		}
+		const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-fmt-'));
+		try {
+			const file = path.join(folder, 'Sample.strict');
+			fs.writeFileSync(file, 'has number\nOld Number\n\tnumber\n');
+			const unsaved = 'has number\nTwice Number\n    Sample(3).Twice is 6\n    number*2';
+			assert.strictEqual(await canonicalFormat(root, folder, file, unsaved, false),
+				'has number\nTwice Number\n\tSample(3).Twice is 6\n\tnumber * 2');
+			assert.strictEqual(await canonicalFormat(root, root, 'Untitled-1', 'Run\n\tx=(1,2)', false),
+				'Run\n\tx = (1, 2)');
+		} finally {
+			fs.rmSync(folder, { recursive: true, force: true });
+		}
 	});
 });

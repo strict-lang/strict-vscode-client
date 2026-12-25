@@ -1,9 +1,9 @@
+import * as os from 'os';
 import * as vscode from 'vscode';
 import { diagnosticCode } from './diagnostics';
-import { formatted, printed } from './formatting';
+import { canonicalFormat, formatted } from './formatting';
 import { textOf } from './navigation';
-import { runStrict } from './nativeCompiler';
-import { strictDocumentSelector, strictPath } from './paths';
+import { strictDocumentSelector } from './paths';
 import { creations, extractToLet, inlineLet, Refactoring } from './refactorings';
 import { Scope } from './strictIndex';
 
@@ -36,13 +36,11 @@ export function registerRefactorings(root: () => string | undefined, project: (f
 
 /** The whole document with tabs and as `strict format` prints it, only with tabs when Strict is missing, can't parse it or
  * changed more than whitespace and brackets. */
-async function canonical(root: string | undefined, project: (file: string) => string, document: vscode.TextDocument):
+function canonical(root: string | undefined, project: (file: string) => string, document: vscode.TextDocument):
 	Promise<string> {
-	const text = formatted(document.getText());
-	const folder = project(document.fileName);
-	const run = root && document.uri.scheme === 'file' &&
-		await runStrict(root, ['format', strictPath(folder, document.fileName), '-'], { cwd: folder, input: text });
-	return (run && run.exitCode === 0 && printed(run.output, text)) || text;
+	const folder = document.uri.scheme === 'file' ? project(document.fileName) : root ?? os.tmpdir();
+	return canonicalFormat(root, folder, document.fileName, document.getText(),
+		document.uri.scheme === 'file' && !document.isDirty);
 }
 
 function formatEdits(document: vscode.TextDocument, text: string): vscode.TextEdit[] {

@@ -1,4 +1,11 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { runStrict } from './nativeCompiler';
+import { strictPath } from './paths';
 import { parseType } from './strictIndex';
+
+let formatCounter = 0;
 
 /** Leading whitespace as one tab per unit columns it reaches (tab stops every unit columns, half a level rounds down, so a
  * stray space before a member stays none), without trailing whitespace. */
@@ -36,6 +43,31 @@ export function printed(output: string, source: string): string | undefined {
 	const text = output.replace(/\r?\n$/, '').split(/\r?\n/).join(lineEnding(source));
 	const tokens = (code: string) => code.replace(/[\s()]/g, '');
 	return tokens(text) === tokens(source) ? text : undefined;
+}
+
+/** Formats source with tabs, then `strict format`. Because `strict format` reads from disk and ignores stdin, unsaved or
+ * modified text is written to a temporary file removed right after; falls back to whitespace-only formatting if Strict fails
+ * or changes more than whitespace and brackets. */
+export async function canonicalFormat(root: string | undefined, folder: string, fileName: string, source: string,
+	onDisk: boolean): Promise<string> {
+	const text = formatted(source);
+	if (!root) {
+		return text;
+	}
+	if (onDisk && text === source) {
+		const run = await runStrict(root, ['format', strictPath(folder, fileName)], { cwd: folder });
+		return (run.exitCode === 0 && printed(run.output, text)) || text;
+	}
+	const temporary = path.join(os.tmpdir(), `strict-format-${process.pid}-${++formatCounter}.strict`);
+	try {
+		await fs.promises.writeFile(temporary, text, 'utf8');
+		const run = await runStrict(root, ['format', temporary.split(path.sep).join('/')], { cwd: folder });
+		return (run.exitCode === 0 && printed(run.output, text)) || text;
+	} catch {
+		return text;
+	} finally {
+		await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
+	}
 }
 
 function lineEnding(source: string): string {
