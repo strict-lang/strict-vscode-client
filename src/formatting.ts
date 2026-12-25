@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { runStrict } from './nativeCompiler';
 import { strictPath } from './paths';
+import { withoutTexts } from './scrunchDiscover';
 import { parseType } from './strictIndex';
 
 let formatCounter = 0;
@@ -38,11 +39,39 @@ export function formatted(source: string, first = 0, last = Number.MAX_SAFE_INTE
 }
 
 /** What `strict format` printed without the line break ending the print, in the line endings of source, nothing when it
- * changed more than whitespace and brackets (it drops words of lines it can't parse). */
+ * changed more than whitespace and balanced additions, lost a non-empty line, or lost/unbalanced a bracket. */
 export function printed(output: string, source: string): string | undefined {
 	const text = output.replace(/\r?\n$/, '').split(/\r?\n/).join(lineEnding(source));
 	const tokens = (code: string) => code.replace(/[\s()]/g, '');
-	return tokens(text) === tokens(source) ? text : undefined;
+	if (tokens(text) !== tokens(source)) {
+		return undefined;
+	}
+	if (nonEmptyLines(text) < nonEmptyLines(source)) {
+		return undefined;
+	}
+	const srcBrackets = countBrackets(source);
+	const outBrackets = countBrackets(text);
+	if (outBrackets.open < srcBrackets.open || outBrackets.close < srcBrackets.close || outBrackets.open !== outBrackets.close) {
+		return undefined;
+	}
+	return text;
+}
+
+function nonEmptyLines(code: string): number {
+	return code.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
+}
+
+function countBrackets(code: string): { open: number; close: number } {
+	let open = 0;
+	let close = 0;
+	for (const character of withoutTexts(code)) {
+		if (character === '(') {
+			open++;
+		} else if (character === ')') {
+			close++;
+		}
+	}
+	return { open, close };
 }
 
 /** Formats source with tabs, then `strict format`. Because `strict format` reads from disk and ignores stdin, unsaved or

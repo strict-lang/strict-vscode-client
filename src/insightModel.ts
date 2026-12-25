@@ -2,7 +2,7 @@ import { sameType } from './implementations';
 import { argumentAt } from './navigationModel';
 import { normalizeFsPath } from './paths';
 import {
-	callBefore, chainBefore, Entry, entryType, introducedLocal, isTrait, memberResolved, membersOf, packageBefore, resolve, Resolved, Scope, scopesOf, statementBefore,
+	callBefore, chainBefore, Entry, entryType, introducedLocal, isTrait, memberResolved, membersOf, narrowedScope, packageBefore, resolve, Resolved, Scope, scopesOf, statementBefore,
 	StrictMember, StrictMethod, StrictType, typeNamed
 } from './strictIndex';
 
@@ -124,7 +124,8 @@ export function semanticTokens(lines: string[], own: StrictType, types: StrictTy
 /** Token type and modifiers of name, undefined when it does not resolve. */
 function tokenOf(name: string, before: string, scope: Scope, ownEntries: Map<string, Entry>, root: string): string[] | undefined {
 	if (before.endsWith('.')) {
-		const receiver = resolve(chainBefore(before.slice(0, -1)), scope);
+		const prefix = before.slice(0, -1);
+		const receiver = resolve(chainBefore(prefix), narrowedScope(scope, prefix));
 		const entry = receiver && membersOf(receiver, scope.types).find((candidate) => candidate.name === name);
 		return entry ? entryToken(entry) : undefined;
 	}

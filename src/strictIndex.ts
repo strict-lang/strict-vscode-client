@@ -19,7 +19,8 @@ export type Local = { keyword: string; expression: string; loops: string[]; part
 /** `part` is the position of the name in `for width, height in sizes`, naming the parts of each element. */
 export type Declared = { keyword: string; name: string; expression: string; part?: number };
 export type Scope = { types: StrictType[]; own: StrictType; method?: StrictMethod;
-	locals: Map<string, Local>; loops: string[]; resolvedLocals?: Map<Local, Resolved | undefined> };
+	locals: Map<string, Local>; loops: string[]; resolvedLocals?: Map<Local, Resolved | undefined>;
+	narrowings?: Map<string, string> };
 
 const memberLine = /^(has|constant|mutable) (\S+)(?: (.*))?$/;
 /** Lines looked back for the start of a statement, longer ones are tables. */
@@ -349,6 +350,7 @@ export function scopeAt(types: StrictType[], own: StrictType, lines: string[], l
 	const statement = method ? Math.max(statementStart(lines, line), method.line + 1) : line;
 	const locals = new Map<string, Local>();
 	const loops: Array<{ indent: number; iterable: string }> = [];
+	const guards: Array<{ indent: number; name: string; type: string }> = [];
 	const iterables = () => loops.map((loop) => loop.iterable);
 	const body = method ? statements(lines, method.line + 1, statement, method.endLine) : [];
 	body.forEach((text, index) => {
@@ -356,6 +358,9 @@ export function scopeAt(types: StrictType[], own: StrictType, lines: string[], l
 		const isLine = index === body.length - 1;
 		while (text && loops.length > 0 && loops[loops.length - 1].indent >= indent) {
 			loops.pop();
+		}
+		while (text && guards.length > 0 && guards[guards.length - 1].indent >= indent) {
+			guards.pop();
 		}
 		const known = localsOf(text);
 		const introduced = known.length > 1 ? known : introducedLocal(text, { types, own, method, locals, loops: iterables() }) ?? [];
@@ -368,8 +373,13 @@ export function scopeAt(types: StrictType[], own: StrictType, lines: string[], l
 		if (added.length === 0 && !isLine && /^\t+for\b/.test(text)) {
 			loops.push({ indent, iterable: text.trim().slice(4) });
 		}
+		const guard = !isLine ? blockGuard(text) : undefined;
+		if (guard) {
+			guards.push({ indent, ...guard });
+		}
 	});
-	return { types, own, method, locals, loops: iterables(), resolvedLocals: new Map() };
+	const narrowings = guards.length > 0 ? new Map(guards.map((guard) => [guard.name, guard.type])) : undefined;
+	return { types, own, method, locals, loops: iterables(), resolvedLocals: new Map(), narrowings };
 }
 
 /** Before-line and with-line scopes for every line in [from, to], scanning each method once instead of per line. */
@@ -388,6 +398,7 @@ export function scopesOf(types: StrictType[], own: StrictType, lines: string[], 
 		const resolvedLocals = new Map<Local, Resolved | undefined>();
 		let locals = new Map<string, Local>();
 		const loops: Array<{ indent: number; iterable: string }> = [];
+		const guards: Array<{ indent: number; name: string; type: string }> = [];
 		const iterables = () => loops.map((loop) => loop.iterable);
 		const limit = Math.min(method.endLine, to);
 		for (let start = method.line + 1; start <= limit;) {
@@ -400,7 +411,11 @@ export function scopesOf(types: StrictType[], own: StrictType, lines: string[], 
 			while (text && loops.length > 0 && loops[loops.length - 1].indent >= indent) {
 				loops.pop();
 			}
+			while (text && guards.length > 0 && guards[guards.length - 1].indent >= indent) {
+				guards.pop();
+			}
 			const currentLoops = iterables();
+			const narrowings = guards.length > 0 ? new Map(guards.map((guard) => [guard.name, guard.type])) : undefined;
 			const known = localsOf(text);
 			const introduced = known.length > 1 ? known
 				: introducedLocal(text, { types, own, method, locals, loops: currentLoops, resolvedLocals }) ?? [];
@@ -410,9 +425,10 @@ export function scopesOf(types: StrictType[], own: StrictType, lines: string[], 
 				added.forEach((local) => nextLocals.set(local.name, { keyword: local.keyword, expression: local.expression,
 					loops: currentLoops, part: local.part }));
 			}
-			const beforeScope: Scope = { types, own, method, locals: known.length > 1 ? nextLocals : locals, loops: currentLoops, resolvedLocals };
+			const beforeScope: Scope = { types, own, method, locals: known.length > 1 ? nextLocals : locals, loops: currentLoops,
+				resolvedLocals, narrowings };
 			const withLineScope: Scope = added.length > 0 && known.length <= 1
-				? { types, own, method, locals: nextLocals, loops: currentLoops, resolvedLocals } : beforeScope;
+				? { types, own, method, locals: nextLocals, loops: currentLoops, resolvedLocals, narrowings } : beforeScope;
 			const firstLine = Math.max(start, from);
 			const lastLine = Math.min(next - 1, to);
 			for (let line = firstLine; line <= lastLine; line++) {
@@ -421,6 +437,10 @@ export function scopesOf(types: StrictType[], own: StrictType, lines: string[], 
 			locals = nextLocals;
 			if (added.length === 0 && /^\t+for\b/.test(text)) {
 				loops.push({ indent, iterable: text.trim().slice(4) });
+			}
+			const guard = blockGuard(text);
+			if (guard) {
+				guards.push({ indent, ...guard });
 			}
 			start = next;
 		}
@@ -450,7 +470,7 @@ export function resolve(chain: string, scope: Scope, depth = 0): Resolved | unde
 	}
 	const conditional = splitConditional(expression);
 	if (conditional) {
-		const chosen = resolve(conditional.thenBranch, scope, depth + 1);
+		const chosen = resolve(conditional.thenBranch, narrowedScope(scope, `${conditional.condition} then `), depth + 1);
 		const isFailed = chosen?.type.name === 'Error' || conditional.condition === `${conditional.thenBranch.trim()} is Error`;
 		const isOneOfList = chosen?.element === undefined && conditional.thenBranch.startsWith('(');
 		const other = conditional.elseBranch && (!chosen || isFailed || isOneOfList) ? resolve(conditional.elseBranch, scope, depth + 1) : undefined;
@@ -818,6 +838,13 @@ function resolveFirst(segment: string, scope: Scope, depth: number): Resolved | 
 	if (!name) {
 		return undefined;
 	}
+	const narrowed = scope.narrowings?.get(name);
+	if (narrowed) {
+		const target = typeNamed(narrowed, scope.types);
+		if (target) {
+			return elementAfter(target, calls, scope.types);
+		}
+	}
 	if (name === 'value' && scope.loops.length > 0) {
 		const loops = scope.loops.slice(0, -1);
 		return elementAfter(iterated(resolve(scope.loops[loops.length] || 'value', { ...scope, loops }, depth + 1), scope.types), calls,
@@ -859,9 +886,51 @@ function resolveFirst(segment: string, scope: Scope, depth: number): Resolved | 
 		return entryResolved(entry, { type: scope.own }, calls, scope.types, depth);
 	}
 	const given = calls.length > 0 && ['List', 'Dictionary'].includes(name) && splitArguments(calls[0]).every((argument) =>
-		explicitType(argument) === argument && typeNamed(argument, scope.types)) ? calls[0] : undefined;
+		explicitType(argument) === argument && typeNamed(argument, scope.types)) ? calls[0]
+		: name === 'Dictionary' && calls.length > 0 ? inferredDictionaryElement(calls[0], scope, depth) : undefined;
 	return type && (calls.length === 0 ? { ...type, isType: true } : elementAfter({ ...type, element: given, isType: false },
 		calls.slice(1), scope.types));
+}
+
+function inferredDictionaryElement(argumentsText: string, scope: Scope, depth: number): string | undefined {
+	const firstPair = splitArguments(argumentsText)[0]?.trim();
+	if (!firstPair || !firstPair.startsWith('(') || !firstPair.endsWith(')')) {
+		return undefined;
+	}
+	const pairParts = splitArguments(firstPair.slice(1, -1));
+	if (pairParts.length !== 2) {
+		return undefined;
+	}
+	const keyType = resolve(pairParts[0], scope, depth + 1);
+	const valueTypeResolved = resolve(pairParts[1], scope, depth + 1);
+	if (!keyType || !valueTypeResolved) {
+		return undefined;
+	}
+	const format = (resolved: Resolved) => resolved.element ? `${resolved.type.name}(${resolved.element})` : resolved.type.name;
+	return `${format(keyType)}, ${format(valueTypeResolved)}`;
+}
+
+function blockGuard(line: string): { name: string; type: string } | undefined {
+	const match = /^\t+(?:else )?if (\w+) is ((?:[A-Z]\w*\/)*[A-Z]\w*)\s*$/.exec(line);
+	return match ? { name: match[1], type: match[2] } : undefined;
+}
+
+/** Narrows names checked with `name is Type then ` earlier on the same line (when not already past its `else`). */
+export function narrowedScope(scope: Scope, before: string): Scope {
+	if (!before.includes(' is ') || !before.includes(' then ')) {
+		return scope;
+	}
+	const code = withoutTexts(before);
+	let additions: Map<string, string> | undefined;
+	const pattern = /\b(\w+) is ((?:[A-Z]\w*\/)*[A-Z]\w*) then /g;
+	for (const match of code.matchAll(pattern)) {
+		const tail = code.slice(match.index! + match[0].length);
+		if (!/\belse\b/.test(tail)) {
+			additions ??= new Map(scope.narrowings);
+			additions.set(match[1], match[2]);
+		}
+	}
+	return additions ? { ...scope, narrowings: additions } : scope;
 }
 
 function packagedFirst(packages: string, segment: string, scope: Scope): Resolved | undefined {
@@ -894,6 +963,9 @@ function iterated(resolved: Resolved | undefined, types: StrictType[]): Resolved
 	if (partsOf(resolved).length > 1) {
 		return typeNamed(`List(${resolved!.element})`, types);
 	}
+	if (resolved?.type.name === 'Dictionary') {
+		return typeNamed('List', types);
+	}
 	const list = resolved?.element ? resolved : resolved?.type.members.map((member) => typeNamed(member.type, types))
 		.find((member) => member?.element);
 	const iterator = /^Iterator\((\w+)\)$/.exec(resolved?.type.methods.find((method) => method.name === 'for')?.returns ?? '');
@@ -903,6 +975,9 @@ function iterated(resolved: Resolved | undefined, types: StrictType[]): Resolved
 
 /** A method returning its own type keeps the element of the receiver, `numbers.Reverse` stays a list of Number. */
 function returned(method: StrictMethod, receiver: Resolved, types: StrictType[]): Resolved | undefined {
+	if (method.returns === 'Generic' && receiver.type.name === 'Dictionary' && ['First', 'Last'].includes(method.name)) {
+		return typeNamed(receiver.element ? `List(${receiver.element})` : 'List', types);
+	}
 	const parts = method.returns === 'Generic' && receiver.type.name === 'List' ? partsOf(receiver) : [];
 	const type = parts.length > 1 ? typeNamed(parts[['Value', 'Last', 'Y'].includes(method.name) ? 1 : 0], types)
 		: method.returns === 'Generic' ? receiver.element ? typeNamed(receiver.element, types) : undefined

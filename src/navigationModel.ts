@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { normalizeFsPath } from './paths';
 import {
-	callBefore, called, calledEntry, chainBefore, Entry, isTrait, isTypeCalled, keywords, localsOf, membersOf, packageBefore, parseType, resolve, Scope,
+	callBefore, called, calledEntry, chainBefore, Entry, isTrait, isTypeCalled, keywords, localsOf, membersOf, narrowedScope, packageBefore, parseType, resolve, Scope,
 	scopeAt, scopesOf, statementBefore, StrictMethod, StrictType, typeNamed,
 	typesKnownTo, visibleFrom
 } from './strictIndex';
@@ -317,7 +317,8 @@ function entryAt(lines: string[], word: Word, scope: Scope, line: number): Entry
 		}
 		return own ?? (typeNamed(word.word, scope.types) ? undefined : found[0]);
 	}
-	const receiver = resolve(chainBefore(statementBefore(lines, line, word.character - 1)), scope);
+	const statement = statementBefore(lines, line, word.character - 1);
+	const receiver = resolve(chainBefore(statement), narrowedScope(scope, statement));
 	// Unresolved members fall back to the only type that defines them.
 	const anywhere = () => namedAnywhere(word.word, scope);
 	const only = (entries: Entry[]) => entries.every((entry) => sameFile(entry.owner, entries[0].owner)) ? entries[0] : undefined;

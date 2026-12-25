@@ -13,7 +13,7 @@ import { definitionAt, memberAt, nativeImplementation, passedAt } from './naviga
 import { besideProjects, compilerFile, displayPath, projectFolder, strictDocumentSelector } from './paths';
 import { registerRefactorings } from './refactoringProviders';
 import {
-	callBefore, chainBefore, Entry, keywords, localsOf, membersOf, parseType, resolve, Scope, scopeAt,
+	callBefore, chainBefore, Entry, keywords, localsOf, membersOf, narrowedScope, parseType, resolve, Scope, scopeAt,
 	statementBefore, StrictMethod, StrictParameter, StrictType, typeNamed, typesKnownTo
 } from './strictIndex';
 import { TypeFiles } from './typeFiles';
@@ -128,8 +128,9 @@ export class StrictLanguage implements vscode.Disposable {
 		const scope = this.scope(document, position.line);
 		const expected = expectedType(before, scope, position.line);
 		if (before.endsWith('.')) {
-			const chain = chainBefore(statementBefore(document.getText().split(/\r?\n/), position.line, before.length - 1));
-			const receiver = resolve(chain, scope);
+			const statement = statementBefore(document.getText().split(/\r?\n/), position.line, before.length - 1);
+			const chain = chainBefore(statement);
+			const receiver = resolve(chain, narrowedScope(scope, statement));
 			return receiver ? unique(membersOf(receiver, scope.types)).map((entry) =>
 				promoted(entryItem(entry, scope.types, this.root(), receiver.isType), fitsEntry(entry, receiver, expected, scope.types)))
 				: anyMethodItems(scope.types.filter((type) => !type.beside));

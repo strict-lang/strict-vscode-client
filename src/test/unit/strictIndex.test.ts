@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import { semanticTokens } from '../../insightModel';
 import { definitionAt } from '../../navigationModel';
-import { callBefore, chainBefore, isTrait, membersOf, parseType, resolve, scopeAt } from '../../strictIndex';
+import { callBefore, chainBefore, isTrait, membersOf, narrowedScope, parseType, resolve, scopeAt } from '../../strictIndex';
 
 export const number = parseType('C:/Strict/Number.strict', [
 	'has iterator',
@@ -263,5 +263,44 @@ suite('strict index', () => {
 		assert.deepStrictEqual(['Size', 'Size.Width', 'parent', 'parent.X', 'Scale((1), 2)', 'Find', 'Find.X', 'Either'].map(
 			(expr) => resolve(expr, scope)?.type.name),
 		['Size', 'Number', 'Vector2', 'Number', 'Number', 'Vector2', 'Number', 'Any']);
+	});
+
+	test('for over Dictionary resolves value.Key and value.Value and is-guards narrow Error and or-types', () => {
+		const dict = parseType('C:/Strict/Dictionary.strict', [
+			'has keysAndValues List(key Generic, mappedValue Generic)',
+			'get(key Generic) Generic'
+		].join('\n'));
+		const listWithPairs = parseType('C:/Strict/List.strict', 'Key Generic\nValue Generic\nFirst Generic\nLast Generic\nLength Number');
+		const errorType = parseType('C:/Strict/Error.strict', 'Name Text');
+		const textWithUpper = parseType('C:/Strict/Text.strict', 'Upper Text\nLength Number');
+		const lines = [
+			'Parse(input Text) Number',
+			'\t0',
+			'Check(item Number or Text) Text',
+			'\tdict = Dictionary(("a", 1), ("b", 2))',
+			'\tfor dict',
+			'\t\tvalue.Key + value.Value',
+			'\tres = Parse("x")',
+			'\tif res is Error',
+			'\t\treturn res.Name',
+			'\tres is Error then res.Name else item is Text then item.Upper else "ok"'
+		];
+		const demo = parseType('C:/Code/Demo.strict', lines.join('\n'));
+		const all = [demo, dict, listWithPairs, errorType, textWithUpper, number];
+		const loopScope = scopeAt(all, demo, lines, 5);
+		assert.strictEqual(resolve('dict', loopScope)?.type.name, 'Dictionary');
+		assert.strictEqual(resolve('dict.First.Key', loopScope)?.type.name, 'Text');
+		assert.strictEqual(resolve('dict.Last.Value', loopScope)?.type.name, 'Number');
+		assert.strictEqual(resolve('value', loopScope)?.type.name, 'List');
+		assert.strictEqual(resolve('value.Key', loopScope)?.type.name, 'Text');
+		assert.strictEqual(resolve('value.Value', loopScope)?.type.name, 'Number');
+		const errBlockScope = scopeAt(all, demo, lines, 8);
+		assert.strictEqual(resolve('res', errBlockScope)?.type.name, 'Error');
+		assert.strictEqual(resolve('res.Name', errBlockScope)?.type.name, 'Text');
+		const inlineScope = scopeAt(all, demo, lines, 9);
+		assert.strictEqual(resolve('res.Name', narrowedScope(inlineScope, '\tres is Error then '))?.type.name, 'Text');
+		assert.strictEqual(resolve('item.Upper', narrowedScope(inlineScope,
+			'\tres is Error then res.Name else item is Text then '))?.type.name, 'Text');
+		assert.strictEqual(resolve('res', narrowedScope(inlineScope, '\tres is Error then res.Name else '))?.type.name, 'Number');
 	});
 });

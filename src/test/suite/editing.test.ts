@@ -375,8 +375,7 @@ suite('editing with the installed strict', function () {
 		const methods = Array.from({ length: 12 }, (_, index) => [
 			`Compute${index}(offset Number) Number`,
 			`\tLargeScene(2).Compute${index}(3) is ${2 + 3 + index + 1}`,
-			`\tbase = number + offset`,
-			`\tbase + ${index + 1}`
+			`\tnumber + offset + Layer${index}`
 		].join('\n'));
 		const largeText = [
 			'has number',

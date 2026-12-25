@@ -37,6 +37,7 @@ const stackLine = /^\s+(at .+ in .+:line \d+|\.\.\. \(skipped \d+ lines\))$/;
 const issuePattern = /^(.+?\.strict):line (\d+): (\w+): (.*)$/;
 /** `Rule: detail in File.strict:line N` or `File.strict:N`, and `File.strict:line N: Rule: detail` (SourceIsEmpty and the check rules). */
 const errorInFile = /^\w+: .* in (.+?\.strict):(?:line )?(\d+)/m;
+const errorInFileOnly = /^\w+: .* in (.+?\.strict)(?:,|\s|$)/m;
 const errorAtLine = /^(.+?\.strict):line (\d+): (\w+): /m;
 const timedOutLine = /^Timed out after \S+ s$/m;
 const overBudget = 'TestDurationMustNotExceedHundredMilliseconds';
@@ -224,10 +225,15 @@ function printedText(output: string): string {
 }
 
 /** File and zero based line of the error Strict reports, like `ParsingFailed: ... in Examples/Bad.strict:5`,
- * `ResultMustBeUsed: ... in Queue.strict:line 66` or `Empty.strict:line 1: SourceIsEmpty: ...`, relative to root. */
+ * `ResultMustBeUsed: ... in Queue.strict:line 66`, `Empty.strict:line 1: SourceIsEmpty: ...`, or file-level
+ * `UnresolvedLink: ... in File.strict, ...`, relative to root. */
 export function crashLocation(output: string, root: string): { file: string; line: number } | undefined {
 	const match = errorInFile.exec(output) ?? errorAtLine.exec(output);
-	return match ? { file: path.resolve(root, match[1]), line: Number(match[2]) - 1 } : undefined;
+	if (match) {
+		return { file: path.resolve(root, match[1]), line: Number(match[2]) - 1 };
+	}
+	const fileOnly = errorInFileOnly.exec(output);
+	return fileOnly ? { file: path.resolve(root, fileOnly[1]), line: 0 } : undefined;
 }
 
 /** crash as an error shown on its own line of the editor, without the `./Examples/Bad.strict:line 4: ` it starts with. */

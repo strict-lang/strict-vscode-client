@@ -31,6 +31,16 @@ suite('formatting', () => {
 		assert.strictEqual(printed('\n', '\thas number\n\tRun\n\t\tnumber'), undefined);
 	});
 
+	test('printed rejects output that loses a line, loses a bracket or leaves brackets unbalanced', () => {
+		assert.strictEqual(printed('Run\n\tlogger.Log(a + b * c)\n', 'Run\n\tlogger.Log((a + b) * c)'), undefined);
+		assert.strictEqual(printed('Run\n\tx = 7\n', 'Run\n\tx = (7)'), undefined);
+		assert.strictEqual(printed('Run\n\tlogger.Log((1 + 2)\n', 'Run\n\tlogger.Log((1 + 2))'), undefined);
+		assert.strictEqual(printed('Run\n\tlogger.Log(1 + 2 to Text)\n', 'Run\n\tlogger.Log((1 + 2) to Text)'), undefined);
+		assert.strictEqual(printed('Run\n\ta = 1 b = 2\n', 'Run\n\ta = 1\n\tb = 2'), undefined);
+		assert.strictEqual(printed('Run\n\tlogger.Log("a")\n', 'Run\n\tlogger.Log(\n\t\t"a"\n\t)'), undefined);
+		assert.strictEqual(printed('Run\n\tlogger.Log("a (b")\n', 'Run\n\tlogger.Log("a (b")'), 'Run\n\tlogger.Log("a (b")');
+	});
+
 	test('formatted only changes the lines of the range and keeps the line endings', () => {
 		assert.strictEqual(formatted('Doubled Number\r\n  1 is 1  \r\n\r\n\t2 ', 1, 2), 'Doubled Number\r\n\t1 is 1\r\n\t2 ');
 	});

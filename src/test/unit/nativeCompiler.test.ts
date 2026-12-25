@@ -150,6 +150,13 @@ suite('native compiler', () => {
 		assert.strictEqual(errorRule('Strict crashed with exit code 1'), undefined);
 	});
 
+	test('crashLocation finds file-level errors without a line number such as UnresolvedLink', () => {
+		assert.deepStrictEqual(
+			crashLocation('UnresolvedLink: Strict/Text.Stepped in ./Bad.strict, taken from C:/Strict/Text.strict\n', 'C:\\Work'),
+			{ file: path.resolve('C:\\Work', './Bad.strict'), line: 0 }
+		);
+	});
+
 	test('a real strict test pass, with its count, stays a pass when the compiler also prints that it was not rebuilt', () => {
 		const source = ['has queue Texts', 'has spoken Text = ""', 'constant Pair = Announcer(("a", "b"))', 'Advance Announcer',
 			'\tPair.Advance.spoken is "a"', '\tPair.Advance.queue.Length is 1', '\tAnnouncer(queue - queue.First, queue.First)',
