@@ -24,9 +24,11 @@ const upToDateLine = /^Tests up to date: /m;
 const summaryLine = /^(?:All tests passed in |\d+ (?:tests )?failed(?:, \d+ too slow, \d+ not judged)? in |Tests up to date: |No unit tests in |\d+ internal tests? not run in )/m;
 /** `No unit tests in File, 2 tests of slow methods skipped` or `3 internal tests not run in File, ...`: no test ran or passed. */
 const withoutTestsLine = /^(?:No unit tests in |\d+ internal tests? not run in )/m;
-/** `C:/Strict/strict.exe is older than the Strict sources, strict build full updates it`, about the compiler, not the file. */
-const outdatedLine = /strict(?:\.exe)? is older than the (?:pulled )?Strict sources, /;
-const builtLine = /^Built .+\.test(\.exe)?(, unchanged)?$/;
+/** Self-build notices printed by Strict about the compiler executable, not about the file. */
+const outdatedLine = /strict(?:\.exe)? (?:is older than (?:the (?:pulled )?)?Strict sources, |is rebuilt by another strict right now, |could not be rebuilt \(exit code \d+\), |can not build the pulled sources \(exit code \d+\), |is up to date, )/;
+const builtLine = /^(?:Built \S+(?: for Linux)?(?:, unchanged)?|Building \S+: .*|Up to date: \S+ \(last changed .*)$/;
+/** Step timing lines (`05.9s: MLIR emission`, `  [build] ...: 0.1234 s`) and total/stage summaries (`Total: 01.0s, A.exe built`). */
+const phaseLine = /^(?:\d+(?:\.\d+)?s: |  \[build\] .+: \d+(?:\.\d+)? s$|(?:Total|Stage \S+|Seed stage|Final stage): \d+(?:\.\d+)?s, .+ built$)/;
 const lineCount = /^Line (.+?\.strict):(\d+) executed (\d+) times in (\d+(?:\.\d+)?) ms \(self (-?\d+(?:\.\d+)?) ms\)$/;
 const valueLine = /^Value (.+?\.strict):line (\d+) hit (\d+) times(?:(, each: (.*))|: (.+?) = (.*))?$/;
 const testLine = /^Test (passed|failed|too slow): (.*) in (\S+?)(?: at .+?:line (\d+))?(?: took \d+ ms on the VM, .*)?(?: \(stopped, .*)?$/;
@@ -213,11 +215,12 @@ function isStoppedByBudget(output: string): boolean {
 		(lines[last + 1] ?? '').startsWith(`  got: ${overBudget}`);
 }
 
-/** What Strict printed besides test results with their stacks, its summary, builds and line counts. */
+/** What Strict printed besides test results with their stacks, its summary, builds, step timings and line counts. */
 function printedText(output: string): string {
 	return output.split(/\r?\n/).map((line) => line.replace(testDuration, '')).filter((line) => line.trim() &&
 		!testLine.test(line) && !line.startsWith('  got: ') && !stackLine.test(line) && !summaryLine.test(line) &&
-		!notJudgedLine.test(line) && !outdatedLine.test(line) && !builtLine.test(line) && !lineCount.test(line)).join('\n');
+		!notJudgedLine.test(line) && !outdatedLine.test(line) && !builtLine.test(line) && !phaseLine.test(line) &&
+		!lineCount.test(line)).join('\n');
 }
 
 /** File and zero based line of the error Strict reports, like `ParsingFailed: ... in Examples/Bad.strict:5`,

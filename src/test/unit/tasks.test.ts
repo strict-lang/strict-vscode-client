@@ -123,6 +123,10 @@ suite('tasks', () => {
 		assert.strictEqual(problem('Test too slow: 3 is in (1, 2) in Has at Has.strict:line 3 (stopped, the tests after it in this process are not judged)'), null);
 		assert.strictEqual(problem('0 tests failed, 1 too slow, 0 not judged in Examples/Adder.strict'), null);
 		assert.strictEqual(problem('All tests passed in Adder.strict, 13 tests, stored'), null);
+		assert.strictEqual(problem('05.9s: MLIR emission'), null);
+		assert.strictEqual(problem('Total: 04.3s, Adder.exe built'), null);
+		assert.strictEqual(problem('  [build] Verified Examples/Adder.strict: 0.1234 s'), null);
+		assert.strictEqual(problem('Building Examples/Adder.strict: changed Adder.strict'), null);
 		assert.deepStrictEqual(problem('Examples/Bag.strict:line 4: OperatorNeedsOneMember: prices is a Number'),
 			['Examples/Bag.strict', 4, 'OperatorNeedsOneMember: prices is a Number']);
 		assert.deepStrictEqual(problem('Examples/Empty.strict:line 1: SourceIsEmpty: the file has no code, is it being written?'),

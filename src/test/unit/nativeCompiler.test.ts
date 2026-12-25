@@ -107,12 +107,40 @@ suite('native compiler', () => {
 	});
 
 	test('the notice of an outdated compiler is neither console output nor part of an error', () => {
-		const notice = 'C:\\Strict\\strict.exe is older than the Strict sources, strict build full updates it\n';
-		const passed = { exitCode: 0, durationMs: 1, output: `${notice}All tests passed in Adder.strict, 2 tests, stored\n` };
-		assert.deepStrictEqual(testResults(adder, 'file:///Adder.strict', passed).map((result) => result.consoleOutput),
-			[undefined, undefined]);
-		assert.strictEqual(crashText({ exitCode: 1, durationMs: 1, output: `${notice}./Adder.strict:line 4: NameNotFound: frst\n` }),
-			'./Adder.strict:line 4: NameNotFound: frst');
+		for (const notice of [
+			'C:\\Strict\\strict.exe is older than the Strict sources, strict build full updates it\n',
+			'strict.exe is older than Strict sources, rebuilding\n',
+			'C:\\Strict\\strict.exe is rebuilt by another strict right now, this command runs with the current one\n',
+			'C:\\Strict\\strict.exe could not be rebuilt (exit code 3), it stays in use until the sources change\n',
+			'C:\\Strict\\strict.exe can not build the pulled sources (exit code 3), building strict from the seed Compiler/Bootstrap.mlir\n'
+		]) {
+			const passed = { exitCode: 0, durationMs: 1, output: `${notice}All tests passed in Adder.strict, 2 tests, stored\n` };
+			assert.deepStrictEqual(testResults(adder, 'file:///Adder.strict', passed).map((result) => result.consoleOutput),
+				[undefined, undefined], notice);
+			assert.strictEqual(crashText({ exitCode: 1, durationMs: 1, output: `${notice}./Adder.strict:line 4: NameNotFound: frst\n` }),
+				'./Adder.strict:line 4: NameNotFound: frst', notice);
+		}
+	});
+
+	test('step timing lines, build total summaries and profile lines are not treated as console output or errors', () => {
+		const output = [
+			'Building Adder.strict: changed Adder.strict',
+			'01.2s: Checked 12 files',
+			'00.8s: Emitted 42 functions (30 reused)',
+			'02.3s: Compiled and linked',
+			'  [build] Frontend / type inference: 0.1234 s',
+			'Total: 04.3s, Adder.test.exe built',
+			'Test passed: Adder.Add(1, 2) is 4 in Add at Adder.strict:line 2 (0.02 ms)',
+			'Line Adder.strict:5 executed 1 times in 0.01 ms (self 0.01 ms)',
+			'All tests passed in Adder.strict, 1 test'
+		].join('\n');
+		const run = { exitCode: 0, durationMs: 4300, output };
+		assert.strictEqual(crashText(run), undefined);
+		assert.deepStrictEqual(testResults(adder, 'file:///Adder.strict', run).map((result) =>
+			[result.lineNumber, result.state, result.consoleOutput]), [[1, 1, undefined]]);
+		assert.strictEqual(crashText({ exitCode: 1, durationMs: 100,
+			output: '00.5s: Checked 12 files\n./Adder.strict:line 4: NameNotFound: frst\n' }),
+		'./Adder.strict:line 4: NameNotFound: frst');
 	});
 
 	test('errorRule is the rule of an error before or after its location', () => {
