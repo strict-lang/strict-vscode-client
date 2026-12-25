@@ -368,4 +368,142 @@ suite('editing with the installed strict', function () {
 		assert.deepStrictEqual(found.map((target) => 'targetUri' in target ? [path.basename(target.targetUri.fsPath), target.targetRange.start.line]
 			: [path.basename(target.uri.fsPath), target.range.start.line]), [['Adder.strict', 1]]);
 	});
+
+	test('working day on a large file: open, type fast, complete, definition beside, rename, format, run, test, save with fault', async () => {
+		const constants = Array.from({ length: 40 }, (_, index) =>
+			`constant Layer${index} = ${index === 0 ? '1' : `Layer${index - 1} + 1`}`);
+		const methods = Array.from({ length: 12 }, (_, index) => [
+			`Compute${index}(offset Number) Number`,
+			`\tLargeScene(2).Compute${index}(3) is ${2 + 3 + index + 1}`,
+			`\tbase = number + offset`,
+			`\tbase + ${index + 1}`
+		].join('\n'));
+		const largeText = [
+			'has number',
+			...constants,
+			...methods,
+			'Summary(scale Number) Number',
+			'\tLargeScene(2).Summary(3) is 12',
+			'\tpart = Loan(number).Doubled',
+			'\tmutable total = 0',
+			'\tfor Range(0, 3)',
+			'\t\ttotal = total + value',
+			'\tpart * scale + total - 3'
+		].join('\n') + '\n';
+		const allLines = largeText.split('\n');
+		const largePath = path.join(folder, 'LargeScene.strict');
+		fs.writeFileSync(largePath, largeText);
+		const measure = async <T>(label: string, action: () => Thenable<T> | Promise<T>): Promise<{ value: T; ms: number }> => {
+			const started = performance.now();
+			const value = await action();
+			const ms = performance.now() - started;
+			console.log(`working-day ${label}: ${ms.toFixed(1)} ms`);
+			return { value, ms };
+		};
+		const { value: document } = await measure('open large file', () => open('LargeScene.strict'));
+		const summaryLine = allLines.indexOf('Summary(scale Number) Number');
+		const partLine = summaryLine + 2;
+		const exprLine = summaryLine + 6;
+		// Warm up once, then measure fast typing providers (median must stay below 200 ms)
+		await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', document.uri);
+		const tokenTimes: number[] = [];
+		const hintTimes: number[] = [];
+		for (let step = 0; step < 3; step++) {
+			const insertAt = new vscode.Position(exprLine, document.lineAt(exprLine).text.length);
+			await vscode.window.activeTextEditor!.edit((edit) => edit.insert(insertAt, ' + 0'));
+			const { ms: tokensMs } = await measure(`type[${step}] semanticTokens`, () =>
+				vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', document.uri));
+			const { ms: hintsMs } = await measure(`type[${step}] inlayHints`, () =>
+				vscode.commands.executeCommand('vscode.executeInlayHintProvider', document.uri,
+					new vscode.Range(Math.max(0, summaryLine - 30), 0, document.lineCount - 1, 0)));
+			tokenTimes.push(tokensMs);
+			hintTimes.push(hintsMs);
+		}
+		const median = (values: number[]) => [...values].sort((first, second) => first - second)[Math.floor(values.length / 2)];
+		assert.ok(median(tokenTimes) < 200, `semanticTokens median while typing took ${median(tokenTimes).toFixed(1)} ms (> 200 ms)`);
+		assert.ok(median(hintTimes) < 200, `inlayHints median while typing took ${median(hintTimes).toFixed(1)} ms (> 200 ms)`);
+		// Restore expression line
+		await vscode.window.activeTextEditor!.edit((edit) =>
+			edit.replace(document.lineAt(exprLine).range, '\tpart * scale + total - 3'));
+		const completeTimes: number[] = [];
+		let completions!: vscode.CompletionList;
+		for (let step = 0; step < 3; step++) {
+			const measured = await measure(`complete[${step}] beside member`, () =>
+				vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', document.uri,
+					new vscode.Position(partLine, '\tpart = Loan(number).'.length)));
+			completions = measured.value;
+			completeTimes.push(measured.ms);
+		}
+		assert.ok(median(completeTimes) < 200, `completion median took ${median(completeTimes).toFixed(1)} ms (> 200 ms)`);
+		assert.ok(completions.items.some((item) => (typeof item.label === 'string' ? item.label : item.label.label) === 'Doubled'));
+		const { value: definitions } = await measure('definition in project beside', () =>
+			vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', document.uri,
+				new vscode.Position(partLine, '\tpart = Loan(number).Dou'.length)));
+		assert.deepStrictEqual(definitions.map((target) => [path.basename(target.uri.fsPath), target.range.start.line]),
+			[['Loan.strict', 1]]);
+		const { value: renameEdit } = await measure('rename local in large file', () =>
+			vscode.commands.executeCommand<vscode.WorkspaceEdit>('vscode.executeDocumentRenameProvider', document.uri,
+				new vscode.Position(partLine, 2), 'portion'));
+		assert.ok(renameEdit && await vscode.workspace.applyEdit(renameEdit));
+		assert.strictEqual(document.lineAt(partLine).text, '\tportion = Loan(number).Doubled');
+		assert.strictEqual(document.lineAt(exprLine).text, '\tportion * scale + total - 3');
+		// Format unsaved edit without saving first
+		await vscode.window.activeTextEditor!.edit((edit) =>
+			edit.replace(document.lineAt(exprLine).range, '\tportion*scale+total-3'));
+		const { value: formatEdits } = await measure('format unsaved large file', () =>
+			vscode.commands.executeCommand<vscode.TextEdit[]>('vscode.executeFormatDocumentProvider', document.uri,
+				{ tabSize: 4, insertSpaces: false }));
+		assert.ok(formatEdits && formatEdits.length > 0);
+		const formatChange = new vscode.WorkspaceEdit();
+		formatChange.set(document.uri, formatEdits);
+		assert.ok(await vscode.workspace.applyEdit(formatChange));
+		assert.strictEqual(document.lineAt(exprLine).text, '\tportion * scale + total - 3');
+		await document.save();
+		await measure('test large file green', () => until('LargeScene tests', () =>
+			fs.existsSync(path.join(folder, 'obj', 'LargeScene.strictbinary')) && failedTests().length === 0 &&
+			problems(document).length === 0, () => ({ failed: failedTests(), problems: problems(document) })));
+		// Save with a fault, read the error, jump to it, then repair
+		await vscode.window.activeTextEditor!.edit((edit) =>
+			edit.replace(document.lineAt(exprLine).range, '\tportion * missingScale + total - 3'));
+		await document.save();
+		await measure('save with fault -> diagnostic', () =>
+			until('Fault diagnostic', () => problems(document).length > 0, () => problems(document)));
+		const fault = vscode.languages.getDiagnostics(document.uri)[0];
+		assert.strictEqual(fault.range.start.line, exprLine);
+		assert.match(fault.message, /missingScale/);
+		await vscode.window.showTextDocument(document, { selection: fault.range });
+		assert.strictEqual(vscode.window.activeTextEditor!.selection.start.line, exprLine);
+		await vscode.window.activeTextEditor!.edit((edit) =>
+			edit.replace(document.lineAt(exprLine).range, '\tportion * scale + total - 3'));
+		await document.save();
+		await until('Fault cleared', () => problems(document).length === 0 && failedTests().length === 0,
+			() => ({ failed: failedTests(), problems: problems(document) }));
+		const runner = path.join(folder, 'LargeRun.strict');
+		const ranFile = path.join(path.dirname(folder), 'large-ran.txt');
+		fs.writeFileSync(runner, 'Run\n\tFile("large-ran.txt").Append("ok " + LargeScene(2).Summary(3))\n');
+		await open('LargeRun.strict');
+		let taskExit: number | undefined;
+		const ended = vscode.tasks.onDidEndTaskProcess((event) => {
+			if (event.execution.task.definition.type === 'strict') {
+				taskExit = event.exitCode;
+			}
+		});
+		try {
+			await measure('run program', async () => {
+				await vscode.commands.executeCommand('strict-vscode-client.runFile');
+				await until('Program run', () => fs.existsSync(ranFile), () => ({
+					workspace: fs.readdirSync(path.dirname(folder)),
+					folder: fs.readdirSync(folder),
+					active: vscode.window.activeTextEditor?.document.fileName,
+					taskExit,
+					running: vscode.tasks.taskExecutions.map((execution) => execution.task.name)
+				}));
+			});
+		} finally {
+			ended.dispose();
+		}
+		assert.match(fs.readFileSync(ranFile, 'utf8'), /ok 12/);
+		fs.rmSync(runner, { force: true });
+		fs.rmSync(largePath, { force: true });
+	});
 });

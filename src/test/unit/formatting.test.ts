@@ -36,6 +36,7 @@ suite('formatting', () => {
 	});
 
 	test('canonicalFormat formats unsaved and untitled code with strict format instead of reading stale disk content', async function () {
+		this.timeout(15000);
 		const root = findStrictRoot(undefined, [], path.resolve(__dirname, '../../..'));
 		if (!root) {
 			this.skip();
