@@ -3,7 +3,7 @@ import * as path from 'path';
 import { normalizeFsPath } from './paths';
 import {
 	callBefore, called, calledEntry, chainBefore, Entry, isTrait, isTypeCalled, keywords, localsOf, membersOf, packageBefore, parseType, resolve, Scope,
-	scopeAt, statementBefore, StrictMethod, StrictType, typeNamed,
+	scopeAt, scopesOf, statementBefore, StrictMethod, StrictType, typeNamed,
 	typesKnownTo, visibleFrom
 } from './strictIndex';
 
@@ -20,6 +20,7 @@ export type Word = { character: number; word: string; dotted: boolean; isOuter: 
 const anyWord = '[A-Za-z_]\\w*';
 const reserved = new Set([...keywords, 'has', 'value', 'index', 'logger', 'true', 'false']);
 const parsedSources = new WeakMap<Source, { own: StrictType; lines: string[] }>();
+const sourceFilesCache = new WeakMap<Source[], Set<string>>();
 const anywhereCache = new WeakMap<StrictType[], Map<string, Entry[]>>();
 /** All types the ones known to a file were taken from. */
 const knownFrom = new WeakMap<StrictType[], StrictType[]>();
@@ -193,13 +194,22 @@ export function references(target: Target, sources: Source[], types: StrictType[
 }
 
 /** Uses of a parameter in its method, of a local from its declaration on (a member of that name may be used before). */
-function localHits(source: Source, method: StrictMethod, name: string, types: StrictType[]): Hit[] {
+function localHits(source: Source, method: StrictMethod, name: string, types: StrictType[],
+	scopes?: Array<{ before: Scope; withLine: Scope }>): Hit[] {
 	const { own, lines } = parsed(source);
 	const first = localLine(lines, method, name);
 	const scopeTypes = known(own, types);
-	return lines.slice(first, method.endLine + 1).flatMap((text, offset) => wordsIn(text, name).filter((word) => !word.dotted &&
-		!argumentAt(lines, first + offset, word, scopeAt(scopeTypes, own, lines, first + offset))).map((word) =>
-		hit(source.file, own, lines, first + offset, word)));
+	const methodScopes = scopes ? undefined : scopesOf(scopeTypes, own, lines, first, method.endLine);
+	return lines.slice(first, method.endLine + 1).flatMap((text, offset) => {
+		const line = first + offset;
+		const words = wordsIn(text, name);
+		if (words.length === 0) {
+			return [];
+		}
+		const scope = scopes ? scopes[line].before : methodScopes![offset].before;
+		return words.filter((word) => !word.dotted && !argumentAt(lines, line, word, scope))
+			.map((word) => hit(source.file, own, lines, line, word));
+	});
 }
 
 /** Calls passing the parameter target by name. */
@@ -208,10 +218,18 @@ function argumentHits(target: Target, sources: Source[], types: StrictType[]): H
 		.flatMap((source) => {
 			const { own, lines } = parsed(source);
 			const scopeTypes = known(own, types);
-			return lines.flatMap((text, line) => wordsIn(text, target.name).filter((word) => {
-				const argument = argumentAt(lines, line, word, scopeAt(scopeTypes, own, lines, line));
-				return argument?.method?.header === target.method!.header && sameFile(argument.owner, target.owner);
-			}).map((word) => hit(source.file, own, lines, line, word)));
+			let scopes: Array<{ before: Scope; withLine: Scope }> | undefined;
+			return lines.flatMap((text, line) => {
+				const words = text.includes(`${target.name} = `) ? wordsIn(text, target.name) : [];
+				if (words.length === 0) {
+					return [];
+				}
+				scopes ??= scopesOf(scopeTypes, own, lines);
+				return words.filter((word) => {
+					const argument = argumentAt(lines, line, word, scopes![line].before);
+					return argument?.method?.header === target.method!.header && sameFile(argument.owner, target.owner);
+				}).map((word) => hit(source.file, own, lines, line, word));
+			});
 		});
 }
 
@@ -219,10 +237,18 @@ function memberHits(target: Target, sources: Source[], types: StrictType[]): Hit
 	return sources.filter((source) => source.text.includes(target.name)).flatMap((source) => {
 		const { own, lines } = parsed(source);
 		const scopeTypes = known(own, types);
-		return lines.flatMap((text, line) => wordsIn(text, target.name).filter((word) => {
-			const entry = entryAt(lines, word, scopeAt(scopeTypes, own, lines, line), line);
-			return entry !== undefined && sameFile(entry.owner, target.owner);
-		}).map((word) => hit(source.file, own, lines, line, word)));
+		let scopes: Array<{ before: Scope; withLine: Scope }> | undefined;
+		return lines.flatMap((text, line) => {
+			const words = text.includes(target.name) ? wordsIn(text, target.name) : [];
+			if (words.length === 0) {
+				return [];
+			}
+			scopes ??= scopesOf(scopeTypes, own, lines);
+			return words.filter((word) => {
+				const entry = entryAt(lines, word, scopes![line].before, line);
+				return entry !== undefined && sameFile(entry.owner, target.owner);
+			}).map((word) => hit(source.file, own, lines, line, word));
+		});
 	});
 }
 
@@ -231,17 +257,42 @@ function typeHits(type: StrictType, sources: Source[], types: StrictType[], with
 	const plural = types.some((other) => other.name === `${type.name}s`) ? '' : 's?';
 	const isNamedAfter = (name: string, typeText: string) => [lower, `${lower}s`, type.name, `${type.name}s`].includes(name) &&
 		name[0].toUpperCase() + name.slice(1) === typeText.replace(/^.*\//, '');
+	const sourceFiles = sourceFilesOf(sources);
+	const wordPattern = `(?:${type.name}|${lower})s?`;
+	const isDirectType = (word: string) => word === type.name || (plural !== '' && word === `${type.name}s`);
 	return within.filter((source) => source.text.includes(type.name) || source.text.includes(lower)).flatMap((source) => {
 		const { own, lines } = parsed(source);
 		const scopeTypes = known(own, types);
-		const named = lines.flatMap((text, line) => wordsIn(text, type.name + plural).filter((word) => !word.dotted &&
-			!entryAt(lines, word, scopeAt(scopeTypes, own, lines, line), line)).map((word) =>
-			hit(source.file, own, lines, line, word)));
-		const members = own.members.filter((member) => isNamedAfter(member.name, member.type)).flatMap((member) =>
-			memberHits({ name: member.name, owner: own }, sources, types));
+		let scopes: Array<{ before: Scope; withLine: Scope }> | undefined;
+		const getScopes = () => scopes ??= scopesOf(scopeTypes, own, lines);
+		const lineHits = lines.flatMap((text, line) => {
+			if (!text.includes(type.name) && !text.includes(lower)) {
+				return [];
+			}
+			const words = wordsIn(text, wordPattern);
+			if (words.length === 0) {
+				return [];
+			}
+			const scope = getScopes()[line].before;
+			return words.filter((word) => {
+				const entry = entryAt(lines, word, scope, line);
+				if (entry) {
+					return entry.member !== undefined && sourceFiles.has(normalizeFsPath(entry.owner.file)) &&
+						isNamedAfter(entry.member.name, entry.member.type);
+				}
+				if (!word.dotted && isDirectType(word.word)) {
+					return true;
+				}
+				const argument = argumentAt(lines, line, word, scope);
+				const parameter = argument?.method && sourceFiles.has(normalizeFsPath(argument.owner.file))
+					? argument.method.parameters.find((candidate) => candidate.name === word.word) : undefined;
+				return parameter !== undefined && isNamedAfter(parameter.name, parameter.type);
+			}).map((word) => hit(source.file, own, lines, line, word));
+		});
 		const parameters = own.methods.flatMap((method) => method.parameters.filter((parameter) =>
-			isNamedAfter(parameter.name, parameter.type)).flatMap((parameter) => references({ name: parameter.name, owner: own, method }, sources, types)));
-		return [...named, ...members, ...parameters];
+			isNamedAfter(parameter.name, parameter.type)).flatMap((parameter) =>
+			localHits(source, method, parameter.name, types, getScopes())));
+		return [...lineHits, ...parameters];
 	});
 }
 
@@ -378,6 +429,15 @@ export function calls(source: Source, line: number, types: StrictType[]): Array<
 		}
 	}
 	return [...found.values()];
+}
+
+function sourceFilesOf(sources: Source[]): Set<string> {
+	let files = sourceFilesCache.get(sources);
+	if (!files) {
+		files = new Set(sources.map((source) => normalizeFsPath(source.file)));
+		sourceFilesCache.set(sources, files);
+	}
+	return files;
 }
 
 function parsed(source: Source): { own: StrictType; lines: string[] } {

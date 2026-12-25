@@ -314,5 +314,19 @@ suite('navigation', () => {
 			const key = (hits: typeof all) => hits.map((hit) => `${hit.file}:${hit.line}:${hit.character}`).sort();
 			assert.deepStrictEqual(key(place.flatMap((part) => references(found, place, placeTypes, [part]))), key(all));
 		}
+		const cellTarget = { name: 'Cell', owner: cell, isType: true };
+		const cellAll = references(cellTarget, sources, types);
+		const key = (hits: typeof cellAll) => hits.map((hit) => `${hit.file}:${hit.line}:${hit.character}`).sort();
+		assert.deepStrictEqual(key(sources.flatMap((part) => references(cellTarget, sources, types, [part]))), key(cellAll));
+		const many = Array.from({ length: 120 }, (_, index) => ({
+			file: `C:/Code/Holder${index}.strict`,
+			text: `has cell\nShow(cell Cell) Number\n\tHolder${index}(Cell(1)).Show(cell = Cell(2)) is 1\n\tcell.color\n`
+		}));
+		const manySources = [...sources, ...many];
+		const manyTypes = [...types, ...many.map((item) => parseType(item.file, item.text))];
+		const started = performance.now();
+		const manyHits = manySources.flatMap((part) => references(cellTarget, manySources, manyTypes, [part]));
+		assert.ok(manyHits.length > 400, String(manyHits.length));
+		assert.ok(performance.now() - started < 500, 'type references scaled quadratically across files');
 	});
 });

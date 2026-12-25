@@ -136,6 +136,10 @@ function read(file: string, open?: Map<string, vscode.TextDocument>): Source | u
 /** Everything using target. A name like First is used thousands of times, typing goes on while they are looked up. */
 async function uses(target: Target, language: StrictLanguage, token: vscode.CancellationToken): Promise<Hit[]> {
 	const types = language.allTypes();
+	if (target.method && !target.method.parameters.some((parameter) => parameter.name === target.name)) {
+		const own = read(target.owner.file);
+		return own ? references(target, [own], types, [own]) : [];
+	}
 	const all = await sources(language, token);
 	const hits: Hit[] = [];
 	await inSlices(all, (source) => {

@@ -188,16 +188,40 @@ function firstNamed(types: StrictType[]): Map<string, StrictType> {
 	return named;
 }
 
-/** own as it is in the editor first, then the others of all visible from it. */
+/** own as it is in the editor first, then the others of all visible from it. Unchanged types reuse visibleFrom so all
+ * WeakMap caches (firstNamed, membersCache, resolvedMemberCache) stay warm across files and keystrokes. */
 export function typesKnownTo(own: StrictType, all: StrictType[]): StrictType[] {
 	const visible = visibleFrom(own.file, all);
 	const file = normalizeFsPath(own.file);
 	const stored = visible.find((type) => type.name === own.name && normalizeFsPath(type.file) === file);
+	if (stored && sameTypeShape(stored, own)) {
+		return visible;
+	}
 	const known = [own, ...visible.filter((type) => type !== stored)];
 	if (stored) {
 		knownOf.set(known, { own, stored, all });
 	}
 	return known;
+}
+
+function sameTypeShape(first: StrictType, second: StrictType): boolean {
+	if (first.members.length !== second.members.length || first.methods.length !== second.methods.length) {
+		return false;
+	}
+	for (let index = 0; index < first.members.length; index++) {
+		const a = first.members[index], b = second.members[index];
+		if (a.line !== b.line || a.text !== b.text || a.lines?.length !== b.lines?.length ||
+			a.lines && a.lines.some((line, at) => line !== b.lines![at])) {
+			return false;
+		}
+	}
+	for (let index = 0; index < first.methods.length; index++) {
+		const a = first.methods[index], b = second.methods[index];
+		if (a.line !== b.line || a.endLine !== b.endLine || a.header !== b.header || a.tests.length !== b.tests.length) {
+			return false;
+		}
+	}
+	return true;
 }
 
 function folderParts(type: StrictType): string[] {
