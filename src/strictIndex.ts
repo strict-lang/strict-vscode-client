@@ -142,9 +142,14 @@ function bracketBalance(text: string): number {
 }
 
 export function valueType(value: string, members: StrictMember[]): string {
-	return /^-?\d/.test(value) ? 'Number' : value.startsWith('"') ? 'Text' : value.startsWith('(') ? 'List' :
-		/^(true|false)$/.test(value) ? 'Boolean' : /^([A-Z]\w*)\(/.exec(value)?.[1] ??
-		members.find((member) => member.name === value)?.type ?? '';
+	const stripped = value.replace(/\s+with\s+.+$/, '').trim();
+	const generic = /^(List|Dictionary|Mutable)\((.+)\)$/.exec(stripped);
+	if (generic && splitArguments(generic[2]).every((part) => explicitType(part) === part)) {
+		return stripped;
+	}
+	return /^-?\d/.test(stripped) ? 'Number' : stripped.startsWith('"') ? 'Text' : stripped.startsWith('(') ? 'List' :
+		/^(true|false)$/.test(stripped) ? 'Boolean' : /^([A-Z]\w*)\(/.exec(stripped)?.[1] ??
+		members.find((member) => member.name === stripped)?.type ?? '';
 }
 
 export function splitArguments(text: string): string[] {
@@ -519,9 +524,17 @@ export function resolve(chain: string, scope: Scope, depth = 0): Resolved | unde
 		return resolve(segments.slice(1).join('.') || 'value', outer, depth + 1);
 	}
 	let current = packages ? packagedFirst(packages, segments[0], scope) : resolveFirst(segments[0], scope, depth);
-	for (const segment of segments.slice(1)) {
-		const { name, calls } = called(segment);
-		const entry = current && calledEntry(membersOf(current, scope.types), name, calls);
+	for (let index = 1; index < segments.length; index++) {
+		const { name, calls } = called(segments[index]);
+		let entry = current && calledEntry(membersOf(current, scope.types), name, calls);
+		if (!entry && index === 1 && !packages && current && !current.isType && /^[A-Z]\w*$/.test(segments[0])) {
+			const namedType = typeNamed(segments[0], scope.types);
+			const typeEntry = namedType && calledEntry(membersOf(namedType, scope.types), name, calls);
+			if (typeEntry) {
+				current = { ...namedType!, isType: true };
+				entry = typeEntry;
+			}
+		}
 		current = entry && entryResolved(entry, current!, calls, scope.types, depth);
 	}
 	return current;
@@ -592,7 +605,7 @@ export function memberResolved(member: StrictMember, own: StrictType, types: Str
 	let result: Resolved | undefined;
 	try {
 		const initializer = memberInitializer(member);
-		const isDerived = /^\w+ \w+ = /.test(member.text) && !isConstructor(initializer);
+		const isDerived = /^\w+ \w+ = /.test(member.text) && !isConstructor(initializer, own);
 		if ((isDerived || !member.type || !typeNamed(member.type, types)) && initializer && depth <= 20) {
 			const scope: Scope = { types: visibleFrom(own.file, types), own, locals: new Map(), loops: [] };
 			result = resolve(initializer, scope, depth + 1);
@@ -611,10 +624,12 @@ export function memberResolved(member: StrictMember, own: StrictType, types: Str
 	return result;
 }
 
-/** `Vector2(1, 2)`, not `Vector2(1, 2).Length` or `List(Vector2) + position`. */
-function isConstructor(value: string | undefined): boolean {
+/** `Vector2(1, 2)`, not `Vector2(1, 2).Length`, `List(Vector2)` (generic element) or an own method like `Sample(...)`. */
+function isConstructor(value: string | undefined, own: StrictType): boolean {
 	const name = /^[A-Z]\w*(?=\()/.exec(value ?? '')?.[0];
-	return name !== undefined && closingBracket(value!.slice(name.length)) === value!.length - name.length - 1;
+	return name !== undefined && !['List', 'Dictionary', 'Mutable'].includes(name) &&
+		!own.methods.some((method) => method.name === name) &&
+		closingBracket(value!.slice(name.length)) === value!.length - name.length - 1;
 }
 
 function memberInitializer(member: StrictMember): string | undefined {
@@ -622,13 +637,13 @@ function memberInitializer(member: StrictMember): string | undefined {
 		return '""';
 	}
 	if (member.lines && member.lines.length > 1 && !/^[^=]+= \($/.test(member.lines[0])) {
-		return /^[^=]+= (.+)$/.exec(joined(member.lines))?.[1];
+		return /^[^=]+= (.+)$/.exec(joined(member.lines))?.[1]?.replace(/\s+with\s+.+$/, '').trim();
 	}
 	if (member.lines && member.lines.length > 1) {
 		const first = member.lines.slice(1).map((line) => line.trim().replace(/,$/, '')).find((line) => line && line !== ')');
 		return first ? `(${first}, ${first})` : undefined;
 	}
-	return /^[^=]+= (.+)$/.exec(member.text)?.[1];
+	return /^[^=]+= (.+)$/.exec(member.text)?.[1]?.replace(/\s+with\s+.+$/, '').trim();
 }
 
 function scanTopLevel(text: string, visit: (index: number, character: string) => boolean | void): void {

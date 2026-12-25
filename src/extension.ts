@@ -44,14 +44,14 @@ export function activate(context: vscode.ExtensionContext):
 	extensionPath = context.extensionPath;
 	const decorations = new DecorationController(context.extensionPath);
 	registerDecorationLifecycle(context, decorations);
-	const tester = new NativeTester(() => scrunch, context.workspaceState);
+	const language = new StrictLanguage(strictRoot, projectOf);
+	const tester = new NativeTester(() => scrunch, context.workspaceState, () => language.reload());
 	const scrunch = registerScrunch(decorations, tester, context.workspaceState);
 	holdTests = () => tester.hold();
 	if (!strictRoot()) {
 		output.appendLine(notFound);
 		void vscode.window.showWarningMessage(notFound);
 	}
-	const language = new StrictLanguage(strictRoot, projectOf);
 	context.subscriptions.push(output, tester, scrunch, new DiagnosticHighlighter(), registerCodeActionProvider(),
 		language,
 		vscode.window.registerFileDecorationProvider({
@@ -308,7 +308,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private readonly cache: Record<string, { stamp: string; run: StrictRun; values?: LineValue[] }>;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
-	constructor(private readonly scrunch: () => ScrunchController, private readonly memento: vscode.Memento) {
+	constructor(private readonly scrunch: () => ScrunchController, private readonly memento: vscode.Memento,
+		private readonly onNewCompiler?: () => void) {
 		this.cache = memento.get('strict.testResults', {});
 	}
 	private failedStamp(root: string, project: string): Promise<string> {
@@ -332,7 +333,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		this.nextStatus.dispose();
 	}
 
-	/** Tests what waited while an install replaced strict, and the file in front of the user once with the new one. */
+	/** Tests what waited while an install replaced strict, the file in front of the user and any red files with the new one. */
 	private followCompiler(): void {
 		lookAtCompiler();
 		const isNew = compiler.version !== this.compilerVersion;
@@ -340,8 +341,22 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		if (isNew && compiler.root) {
 			output.appendLine(`New ${path.join(compiler.root, compilerFile)}`);
 			this.failedStamps.clear();
+			this.onNewCompiler?.();
 			const focus = this.focus();
-			this.enqueue(focus ? [focus] : [], true);
+			const red = [...this.files].filter((file) => this.outcomes.get(file) === false ||
+				(this.crashes.get(vscode.Uri.file(file))?.length ?? 0) > 0 ||
+				(this.checks.get(vscode.Uri.file(file))?.some(isError) ?? false));
+			const entries = [...new Set([
+				...focus ? [focus, path.dirname(focus)] : [],
+				...red,
+				...red.map((file) => path.dirname(file))
+			])];
+			if (entries.length > 0) {
+				this.enqueue(entries, true);
+			} else {
+				this.refreshStatus();
+				this.next();
+			}
 		} else if (compiler.isReplaced !== this.wasReplaced) {
 			this.next();
 		}

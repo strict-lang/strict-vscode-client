@@ -318,11 +318,23 @@ function entryAt(lines: string[], word: Word, scope: Scope, line: number): Entry
 		return own ?? (typeNamed(word.word, scope.types) ? undefined : found[0]);
 	}
 	const statement = statementBefore(lines, line, word.character - 1);
-	const receiver = resolve(chainBefore(statement), narrowedScope(scope, statement));
+	const chain = chainBefore(statement);
+	const receiver = resolve(chain, narrowedScope(scope, statement));
+	const direct = named(receiver ? membersOf(receiver, scope.types) : [])[0];
+	if (direct) {
+		return direct;
+	}
+	if (receiver && !receiver.isType && /^[A-Z]\w*$/.test(chain)) {
+		const fallback = typeNamed(chain, scope.types);
+		const onType = fallback && named(membersOf(fallback, scope.types))[0];
+		if (onType) {
+			return onType;
+		}
+	}
 	// Unresolved members fall back to the only type that defines them.
 	const anywhere = () => namedAnywhere(word.word, scope);
 	const only = (entries: Entry[]) => entries.every((entry) => sameFile(entry.owner, entries[0].owner)) ? entries[0] : undefined;
-	return named(receiver ? membersOf(receiver, scope.types) : [])[0] ?? only(anywhere());
+	return only(anywhere());
 }
 
 /** Every member and method called name of the types known gave, looked up once for all types and not for each file. */

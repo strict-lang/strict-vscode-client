@@ -89,6 +89,13 @@ export class StrictLanguage implements vscode.Disposable {
 		this.disposables.forEach((disposable) => disposable.dispose());
 	}
 
+	/** Reloads the type index after Strict (and its base .strict files) was replaced on disk. */
+	public reload(): void {
+		if (!this.isDisposed) {
+			void this.files.load();
+		}
+	}
+
 	public allTypes(): StrictType[] {
 		return this.files.types();
 	}
@@ -284,7 +291,11 @@ export class StrictLanguage implements vscode.Disposable {
 		token?: vscode.CancellationToken): Promise<string[]> {
 		const source = document.getText();
 		const compiler = path.join(root, compilerFile);
-		const key = `${compiler}:${fs.statSync(compiler).mtimeMs}:${this.files.revision}:${document.fileName}:${method.line}:${source}`;
+		const mtime = fs.statSync(compiler, { throwIfNoEntry: false })?.mtimeMs;
+		if (mtime === undefined) {
+			return Promise.resolve([]);
+		}
+		const key = `${compiler}:${mtime}:${this.files.revision}:${document.fileName}:${method.line}:${source}`;
 		const passing = sharedRun(this.runs, key, () => token?.isCancellationRequested === true,
 			(isCancelled) => passingBodies(root, this.project(document.fileName), document.fileName, source, method, bodies,
 				isCancelled));

@@ -303,4 +303,39 @@ suite('strict index', () => {
 			'\tres is Error then res.Name else item is Text then '))?.type.name, 'Text');
 		assert.strictEqual(resolve('res', narrowedScope(inlineScope, '\tres is Error then res.Name else '))?.type.name, 'Number');
 	});
+
+	test('defaults with constraints, List/Dictionary defaults, own factory methods and type-vs-constant chains resolve cleanly', () => {
+		const colorValue = parseType('C:/Strict/ColorValue.strict', 'has Alpha = 1 with value >= 0 and value <= 1');
+		const projectile = parseType('C:/Code/Projectile.strict', 'has damage Number');
+		const foreignSample = parseType('C:/Other/Sample.strict', 'has other Number');
+		const designType = parseType('C:/Code/Design.strict', 'Read Design\n\tDesign\nLevel(num Number) Text\n\t""');
+		const sizeType = parseType('C:/Strict/Size.strict', 'has Width Number');
+		const lookoutLines = [
+			'has color ColorValue',
+			'has shots = List(Projectile)',
+			'constant waiting = Sample(1)',
+			'constant Design = Size(1920, 1080)',
+			'Sample(slot Number) Lookout',
+			'\tLookout(color)',
+			'Steered Number',
+			'\tfor shots',
+			'\t\tvalue.damage',
+			'\tdesign = Design.Read',
+			'\topening = design.Level(1)',
+			'\t(color.Alpha - 0.5).Absolute + waiting.Steered'
+		];
+		const lookout = parseType('C:/Code/Lookout.strict', lookoutLines.join('\n'));
+		assert.strictEqual(lookout.members[1].type, 'List(Projectile)');
+		const numWithAbs = parseType('C:/Strict/Number.strict', 'has iterator\nAbsolute Number\n\tvalue\n-(other) Number\n\tvalue - other');
+		const all = [lookout, colorValue, projectile, foreignSample, designType, sizeType, numWithAbs, text, list];
+		const loopScope = scopeAt(all, lookout, lookoutLines, 8);
+		assert.strictEqual(resolve('value.damage', loopScope)?.type.name, 'Number');
+		const endScope = scopeAt(all, lookout, lookoutLines, 11, true);
+		assert.strictEqual(resolve('color.Alpha', endScope)?.type.name, 'Number');
+		assert.strictEqual(resolve('(color.Alpha - 0.5).Absolute', endScope)?.type.name, 'Number');
+		assert.strictEqual(resolve('waiting', endScope)?.type.name, 'Lookout');
+		assert.strictEqual(resolve('waiting.Steered', endScope)?.type.name, 'Number');
+		assert.strictEqual(resolve('design', endScope)?.type.name, 'Design');
+		assert.strictEqual(resolve('opening', endScope)?.type.name, 'Text');
+	});
 });

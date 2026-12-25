@@ -298,6 +298,19 @@ suite('navigation', () => {
 		assert.deepStrictEqual(moved, { file: 'C:/Code/Spot.strict', line: 3 });
 	});
 
+	test('F12 and hover fall back to the type when an uppercase constant of the same name lacks the called method', () => {
+		const sizeSource = { file: 'C:/Strict/Size.strict', text: 'has Width Number\n' };
+		const designSource = { file: 'C:/Code/Design.strict', text: 'Read Design\n\tDesign\n' };
+		const levelsSource = {
+			file: 'C:/Code/Levels.strict',
+			text: 'constant Design = Size(1920, 1080)\nMatches Number\n\tdesign = Design.Read\n\t0\n'
+		};
+		const allTypes = [sizeSource, designSource, levelsSource].map((item) => parseType(item.file, item.text));
+		const readCol = levelsSource.text.split('\n')[2].indexOf('Read');
+		assert.strictEqual(memberAt(levelsSource, allTypes, 2, readCol)?.owner.name, 'Design');
+		assert.deepStrictEqual(definitionAt(levelsSource, allTypes, 2, readCol), { file: designSource.file, line: 0 });
+	});
+
 	test('references and rename take names passed to calls, a parameter of that name in the calling method stays', () => {
 		assert.deepStrictEqual(uses(4, 1, 5), ['Marker:1:4', 'Marker:7:22', 'Marker:10:2', 'Marker:17:20', 'Marker:17:30']);
 		assert.deepStrictEqual(uses(4, 6, 6), ['Marker:6:5', 'Marker:7:29']);
