@@ -44,9 +44,42 @@ function stateOf(file: string, compiler: number): string {
 	return `${stat?.mtimeMs}:${stat?.size} ${compiler}`;
 }
 
-/** The bytecode cache Strict writes for a source file: obj/Name.strictbinary next to it. */
+/** The .strictbinary files of each obj folder by lower case type name, listed again when the folder changed: some hold 100,000 files. */
+const binariesIn = new Map<string, { modified: number; listed: number; count: number; files: Map<string, string[]> }>();
+/** Listing a folder with more files takes long, it is done every 2 s at most, a type is tested once more at worst. */
+const manyFiles = 5000;
+
+/** The bytecode caches of a source file, newest first: every version of strict writes its own obj/Name.<version>.strictbinary,
+ * those before 2026-12-26 wrote obj/Name.strictbinary. */
+export function strictBinaries(file: string): string[] {
+	const folder = path.join(path.dirname(file), 'obj');
+	const modified = fs.statSync(folder, { throwIfNoEntry: false })?.mtimeMs;
+	if (modified === undefined) {
+		return [];
+	}
+	let known = binariesIn.get(folder);
+	// A file written in the same tick as the listing leaves the time of the folder as it is.
+	const isRecent = known !== undefined && known.count > manyFiles && Date.now() - known.listed < 2000;
+	if (!known || !isRecent && (known.modified !== modified || Date.now() - modified < 100)) {
+		const names = fs.readdirSync(folder);
+		known = { modified, listed: Date.now(), count: names.length, files: new Map() };
+		for (const name of names) {
+			const type = /^(\w+)(?:\.\d+)?\.strictbinary$/i.exec(name)?.[1].toLowerCase();
+			if (type) {
+				known.files.set(type, [...known.files.get(type) ?? [], path.join(folder, name)]);
+			}
+		}
+		binariesIn.set(folder, known);
+	}
+	const found = known.files.get(path.basename(file, '.strict').toLowerCase()) ?? [];
+	const age = (binary: string) => fs.statSync(binary, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+	return found.length < 2 ? found : found.map((binary) => ({ binary, time: age(binary) }))
+		.sort((first, second) => second.time - first.time).map(({ binary }) => binary);
+}
+
+/** The newest bytecode cache of a source file, where older versions of strict write it when there is none. */
 export function strictBinaryPath(file: string): string {
-	return path.join(path.dirname(file), 'obj', path.basename(file).replace(/\.strict$/, '.strictbinary'));
+	return strictBinaries(file)[0] ?? path.join(path.dirname(file), 'obj', `${path.basename(file, '.strict')}.strictbinary`);
 }
 
 export function isStrictBinaryPath(filePath: string): boolean {

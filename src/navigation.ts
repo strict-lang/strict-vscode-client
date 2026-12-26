@@ -6,7 +6,7 @@ import {
 	callers, calls, Hit, implementationsAt, nameError, references, renameEdits, Source, Target, targetAt, typeAt
 } from './navigationModel';
 import { normalizeFsPath, strictDocumentSelector } from './paths';
-import { strictBinaryPath } from './scrunchCache';
+import { strictBinaries } from './scrunchCache';
 import { typeNameFromPath } from './scrunchDiscover';
 import { inSlices, manyAtOnce } from './slices';
 import { keywords, StrictMethod } from './strictIndex';
@@ -47,7 +47,7 @@ export function registerNavigation(language: StrictLanguage): vscode.Disposable[
 				if (target.isType) {
 					const file = target.owner.file;
 					edit.renameFile(vscode.Uri.file(file), vscode.Uri.file(path.join(path.dirname(file), `${name}.strict`)));
-					edit.deleteFile(vscode.Uri.file(strictBinaryPath(file)), { ignoreIfNotExists: true });
+					strictBinaries(file).forEach((binary) => edit.deleteFile(vscode.Uri.file(binary), { ignoreIfNotExists: true }));
 				}
 				return edit;
 			}

@@ -5,6 +5,7 @@ import os = require('os');
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { compilerFile, findStrictRoot } from '../../paths';
+import { strictBinaryPath } from '../../scrunchCache';
 
 const adder = 'has number\nTwice Number\n\tAdder(3).Twice is 6\n\tnumber * 2\n';
 
@@ -127,7 +128,7 @@ suite('editing with the installed strict', function () {
 		const [used, user] = names.map((name) => path.join(folder, 'Slow', `${name}.strict`));
 		fs.writeFileSync(used, 'has number\nDoubled Number\n\tSlower(4).Doubled is 8\n\tnumber * 2\n');
 		fs.writeFileSync(user, 'has number\nUsed Number\n\tSlowerUser(4).Used is 9\n\tSlower(number).Doubled + 1\n');
-		await until('The test', () => names.every((name) => fs.existsSync(path.join(folder, 'Slow', 'obj', `${name}.strictbinary`))),
+		await until('The test', () => names.every((name) => fs.existsSync(strictBinaryPath(path.join(folder, 'Slow', `${name}.strict`)))),
 			() => fs.readdirSync(path.join(folder, 'Slow')));
 		await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(used));
 		await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -314,8 +315,7 @@ suite('editing with the installed strict', function () {
 		fs.writeFileSync(lent, 'has number\nDoubled Number\n\tLent(4).Doubled is 8\n\tnumber * 2\n');
 		const lender = vscode.Uri.file(path.join(folder, 'Lender', 'Lender.strict'));
 		fs.writeFileSync(lender.fsPath, 'has number\nLending Number\n\tLender(4).Lending is 9\n\tLent(number).Doubled + 1\n');
-		const binary = path.join(folder, 'Lender', 'obj', 'Lender.strictbinary');
-		await until('The test', () => fs.existsSync(binary), () => fs.readdirSync(path.join(folder, 'Lender')));
+		await until('The test', () => fs.existsSync(strictBinaryPath(lender.fsPath)), () => fs.readdirSync(path.join(folder, 'Lender')));
 		await new Promise((resolve) => setTimeout(resolve, 1000));
 		fs.rmSync(lent);
 		const errors = () => vscode.languages.getDiagnostics(lender).map((problem) => problem.message);
@@ -459,7 +459,7 @@ suite('editing with the installed strict', function () {
 		assert.strictEqual(document.lineAt(exprLine).text, '\tportion * scale + total - 3');
 		await document.save();
 		await measure('test large file green', () => until('LargeScene tests', () =>
-			fs.existsSync(path.join(folder, 'obj', 'LargeScene.strictbinary')) && failedTests().length === 0 &&
+			fs.existsSync(strictBinaryPath(largePath)) && failedTests().length === 0 &&
 			problems(document).length === 0, () => ({ failed: failedTests(), problems: problems(document) })));
 		// Save with a fault, read the error, jump to it, then repair
 		await vscode.window.activeTextEditor!.edit((edit) =>

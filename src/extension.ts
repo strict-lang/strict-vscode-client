@@ -375,7 +375,12 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 // On-demand files run at startup only when their bytecode is newer than their source. Dependencies can invalidate it.
 	public async testAll(files: string[]): Promise<void> {
 		files.forEach((file) => this.files.add(file));
-		const automatic = files.filter((file) => !this.isOnDemand(file) || isNewer(strictBinaryPath(file), file));
+		const automatic: string[] = [];
+		await inSlices(files, (file) => {
+			if (!this.isOnDemand(file) || isNewer(strictBinaryPath(file), file)) {
+				automatic.push(file);
+			}
+		});
 		const root = strictRoot();
 		const revision = this.revision;
 		const projects = new Set(automatic.filter((file) => (this.cache[file]?.run.exitCode ?? 0) !== 0).map(projectOf));
@@ -428,7 +433,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		return this.retest([...this.files]);
 	}
 
-	/** Tests files first, Strict only runs what changed since its tests passed (obj/Name.strictbinary), withLines natively
+	/** Tests files first, Strict only runs what changed since its tests passed (obj/Name.<version>.strictbinary), withLines natively
 	 * counting each line (`strict test <file> lines`), resolves when the runs started for them finished. Aborting stops the
 	 * runs started for this call, a file still queued is tested later like any other change. */
 	public async retest(files: string[], signal?: AbortSignal, withLines = false): Promise<void> {
