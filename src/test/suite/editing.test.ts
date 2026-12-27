@@ -14,13 +14,14 @@ suite('editing with the installed strict', function () {
 	let folder: string;
 	let failedTests: () => Array<{ file: string; line: number; message: string }>;
 	let isHeld: () => boolean;
+	let playing: () => string | undefined;
 	suiteSetup(async () => {
 		folder = path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, 'Editing');
 		fs.mkdirSync(folder, { recursive: true });
 		fs.writeFileSync(path.join(folder, 'Adder.strict'), adder);
 		fs.writeFileSync(path.join(folder, 'Greeting.strict'), 'Run\n\tlogger.Log("Hi")\n');
 		const extension = await vscode.extensions.getExtension('strict-lang.strict-language')!.activate();
-		({ failedTests, isHeld } = extension);
+		({ failedTests, isHeld, playing } = extension);
 		await extension.ready;
 	});
 
@@ -102,6 +103,125 @@ suite('editing with the installed strict', function () {
 		await until('The stop', () => running() === 0, running);
 		let written = 0;
 		await until('The end of its writing', () => written === (written = fs.statSync(played).mtimeMs), () => written);
+	});
+
+	const write = (name: string, ...lines: string[]) => {
+		const file = path.join(folder, name);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, lines.join('\n') + '\n');
+		return vscode.Uri.file(file);
+	};
+	const play = (uri?: vscode.Uri) => vscode.commands.executeCommand('strict-vscode-client.runFile', uri);
+	const stop = () => vscode.commands.executeCommand('strict-vscode-client.stop');
+
+	test('Stop ends a program with the processes it started, Play works again after it', async function () {
+		if (process.platform !== 'win32') {
+			this.skip();
+		}
+		const child = path.join(folder, 'Parenting', 'child.txt');
+		const parent = write('Parenting/Parenting.strict', 'Run',
+			'\tignore(Process("C:/Windows/System32/cmd.exe").Start("/c ping -n 60 127.0.0.1 > child.txt"))', '\tProcess.Wait(60)');
+		fs.mkdirSync(path.join(path.dirname(child), 'Content'));
+		for (const round of ['first', 'again']) {
+			await play(parent);
+			await until(`The child ${round}`, () => fs.existsSync(child) && fs.statSync(child).size > 0, playing);
+			assert.throws(() => fs.rmSync(child), 'it is written to');
+			assert.strictEqual(playing(), 'run Parenting.strict');
+			await stop();
+			assert.strictEqual(playing(), undefined);
+			fs.rmSync(child);
+			assert.strictEqual(vscode.tasks.taskExecutions.length, 0);
+		}
+	});
+
+	test('two Plays at once leave one program, the last one, a program that ends by itself is not stoppable any more', async () => {
+		const lasting = ['One', 'Two'].map((name) => write(`Piled/${name}.strict`, 'Run', '\tProcess.Wait(60)'));
+		await Promise.all([play(lasting[0]), play(lasting[0]), play(lasting[1])]);
+		assert.deepStrictEqual([playing(), vscode.tasks.taskExecutions.map((execution) => execution.task.name)], ['run Two.strict', ['run Two.strict']]);
+		await play(lasting[1]);
+		assert.deepStrictEqual(vscode.tasks.taskExecutions.map((execution) => execution.task.name), ['run Two.strict']);
+		await Promise.all([play(lasting[0]), stop()]);
+		assert.deepStrictEqual([playing(), vscode.tasks.taskExecutions.length], [undefined, 0], 'Stop also ends a Play that is just starting');
+		await play(write('Piled/Short.strict', 'Run', '\tlogger.Log("short")'));
+		await until('The end', () => playing() === undefined, playing);
+	});
+
+	test('Play saves changed helper files, on a helper it asks which of several programs to start', async () => {
+		const settings = vscode.workspace.getConfiguration('files', { languageId: 'strict' });
+		await settings.update('autoSave', 'off', vscode.ConfigurationTarget.Workspace, true);
+		write('Several/Amount.strict', 'has number', 'Doubled Number', '\tAmount(4).Doubled is 8', '\tnumber * 2');
+		for (const name of ['Early', 'Late']) {
+			write(`Several/${name}.strict`, 'Run', `\tFile("several.txt").Write("${name} " + Amount(4).Doubled)`);
+		}
+		const written = path.join(path.dirname(folder), 'several.txt');
+		const { showQuickPick } = vscode.window;
+		const offered: string[] = [];
+		Object.assign(vscode.window, { showQuickPick: async (items: vscode.QuickPickItem[]) => {
+			offered.push(...items.map((item) => item.label));
+			return items[1];
+		} });
+		try {
+			const document = await open('Several/Amount.strict');
+			await vscode.window.activeTextEditor!.edit((edit) => {
+				edit.replace(new vscode.Range(3, 10, 3, 11), '3');
+				edit.replace(new vscode.Range(2, 22, 2, 23), '12');
+			});
+			assert.ok(document.isDirty);
+			await play();
+			await until('The run', () => fs.existsSync(written), playing);
+			assert.deepStrictEqual([offered, fs.readFileSync(written, 'utf8'), document.isDirty], [['Early.strict', 'Late.strict'], 'Late 12', false]);
+			await until('The end', () => playing() === undefined, playing);
+		} finally {
+			Object.assign(vscode.window, { showQuickPick });
+			await settings.update('autoSave', undefined, vscode.ConfigurationTarget.Workspace, true);
+		}
+	});
+
+	test('Play starts at once and tells about a red test of an edited file while the program runs', async () => {
+		write('Reddened/Reddened.strict', 'Run', '\tProcess.Wait(60)');
+		const source = ['has number', 'Points Number', '\tRedden(4).Points is 8', '\tnumber * 2'];
+		const red = write('Reddened/Redden.strict', ...source);
+		await until('The first test', () => fs.existsSync(strictBinaryPath(red.fsPath)), () => fs.readdirSync(folder));
+		const { showWarningMessage } = vscode.window;
+		const messages: string[] = [];
+		Object.assign(vscode.window, { showWarningMessage: async (message: string) => { messages.push(message); return undefined; } });
+		try {
+			await open('Reddened/Redden.strict');
+			await vscode.window.activeTextEditor!.edit((edit) => edit.replace(new vscode.Range(2, 21, 2, 22), '9'));
+			await play();
+			await until('The message', () => messages.length > 0, failedTests);
+			assert.deepStrictEqual(messages, ['Test failed in Redden.strict:3: Expected 9, got 8']);
+			assert.strictEqual(playing(), 'run Reddened.strict', 'the program goes on');
+			await vscode.window.activeTextEditor!.edit((edit) => edit.replace(new vscode.Range(2, 21, 2, 22), '8'));
+			await until('The repair', () => failedTests().length === 0, failedTests);
+			assert.strictEqual(playing(), 'run Reddened.strict');
+		} finally {
+			Object.assign(vscode.window, { showWarningMessage });
+			await stop();
+		}
+	});
+
+	test('Release builds for the chosen platform and opens the folder with its files', async function () {
+		if (process.platform !== 'win32') {
+			this.skip();
+		}
+		const program = write('Released/Released.strict', 'Run', '\tlogger.Log("released")');
+		const { showQuickPick } = vscode.window;
+		const { openExternal } = vscode.env;
+		const opened: string[] = [];
+		Object.assign(vscode.window, { showQuickPick: async (items: vscode.QuickPickItem[]) => items[0] });
+		Object.assign(vscode.env, { openExternal: async (uri: vscode.Uri) => { opened.push(uri.fsPath); return true; } });
+		try {
+			await vscode.commands.executeCommand('strict-vscode-client.release', program);
+			await until('The release', () => opened.length > 0, () => vscode.tasks.taskExecutions.map((execution) => execution.task.name));
+			assert.strictEqual(path.relative(folder, opened[0]), path.join('Released', 'Release', 'Windows'));
+			assert.deepStrictEqual(fs.readdirSync(opened[0]), ['Released.exe']);
+			assert.strictEqual(playing(), undefined, 'a build is not a program to stop');
+			await until('The tests go on', () => !isHeld(), () => vscode.tasks.taskExecutions.map((execution) => execution.task.name));
+		} finally {
+			Object.assign(vscode.window, { showQuickPick });
+			Object.assign(vscode.env, { openExternal });
+		}
 	});
 
 	/** Runs body with a copy of the installed strict whose help knows `strict test --last` or not, last answers that command. */

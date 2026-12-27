@@ -13,11 +13,11 @@ import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
 	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, hasLastTests, isOnDemand, lastFailures, lineCounts, lineValues, LineValue,
-	memoryNow, movedLine, nextProblem, Problem, runCheck, runLastTests, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
+	memoryNow, movedLine, nextProblem, Problem, runCheck, runLastTests, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, stopTree, testProcesses, testResults,
 	withoutLastTests, withoutLocation
 } from './nativeCompiler';
 import {
-	compilerFile, findStrictRoot, normalizeFsPath, projectFolder, resolveIn, rootArgument, strictNotFound, strictPath, strictRoots
+	compilerFile, findStrictRoot, normalizeFsPath, projectFolder, resolveIn, rootArgument, strictNotFound, strictPath, strictRoots, terminalLinks
 } from './paths';
 import { cachedInputs, failedInputs, isStrictBinaryPath, SlowValues, strictBinaryPath, usesSource } from './scrunchCache';
 import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDiscover';
@@ -33,13 +33,26 @@ let output: vscode.OutputChannel;
 let extensionPath: string;
 const builds = new Map<vscode.TaskExecution, () => void>();
 const taskEnds = new Map<vscode.TaskExecution, () => void>();
-/** The program Play started, until it ends or Stop ends it. */
-let playing: vscode.TaskExecution | undefined;
+/** Process ids of tasks. */
+const processIds = new WeakMap<vscode.TaskExecution, number>();
+/** The build or program Play started, until it ends or Stop ends it. */
+let playing: { execution: vscode.TaskExecution; start: Promise<void>; started: () => void; end: Promise<void>; ended: () => void } | undefined;
+/** Grows with every Play and Stop, an older Play still waiting for its turn starts nothing. */
+let plays = 0;
+let playTurn: Promise<unknown> = Promise.resolve();
+/** The file of the last program Play started, for the links in its terminal. */
+let played: string | undefined;
+/** Programs and builds that ended, a short one does before VS Code returned its execution. */
+const ended = new WeakSet<vscode.TaskExecution>();
+/** Tells about red tests of edited files beside the program in a project folder. */
+let showRedTests: undefined | ((project: string, saved: string[]) => Promise<void>);
 /** Release builds and the folder strict puts their files into, opened once they succeeded. */
 const releases = new Map<vscode.TaskExecution, string>();
 let showButtons = () => { };
 /** VS Code reports the process of a task this long after its start at most. */
 const taskStartMs = 5000;
+/** A program that does not end this long after Stop does not keep the next one from starting. */
+const stopMs = 5000;
 /** Pauses SCrunch until the returned function is called. */
 let holdTests: undefined | (() => () => void);
 /** Shows the red tests of the last build in a project folder once strict ran them. */
@@ -47,10 +60,10 @@ let showLastTests: undefined | ((project: string) => Promise<void>);
 /** Programs started right after their build, its tests are shown already. */
 const justBuilt = new Set<string>();
 
-/** Returns the failed tests shown in the editor and Testing view, whether tests wait for a build and when the language features
+/** Returns the failed tests shown in the editor and Testing view, whether tests wait for a build, the program Stop would end and when the language features
  * work, for the tests running in VS Code. */
 export function activate(context: vscode.ExtensionContext):
-	{ failedTests: () => Problem[]; isHeld: () => boolean; ready: Promise<void> } {
+	{ failedTests: () => Problem[]; isHeld: () => boolean; playing: () => string | undefined; ready: Promise<void> } {
 	output = vscode.window.createOutputChannel('Strict');
 	extensionPath = context.extensionPath;
 	const decorations = new DecorationController(context.extensionPath);
@@ -60,6 +73,7 @@ export function activate(context: vscode.ExtensionContext):
 	const scrunch = registerScrunch(decorations, tester, context.workspaceState);
 	holdTests = () => tester.hold();
 	showLastTests = (project) => tester.showLastTests(project);
+	showRedTests = (project, saved) => tester.showRedTests(project, saved);
 	if (!strictRoot()) {
 		output.appendLine(notFound);
 		void vscode.window.showWarningMessage(notFound);
@@ -99,6 +113,8 @@ export function activate(context: vscode.ExtensionContext):
 		}),
 		vscode.tasks.onDidStartTaskProcess(({ execution, processId }) => {
 			const root = strictRoot();
+			processIds.set(execution, processId);
+			if (playing?.execution === execution) { playing.started(); }
 			if (root && execution.task.definition.type === 'strict') {
 				taskEnds.set(execution, rememberClient(processId, path.join(root, compilerFile), Date.now() - taskStartMs));
 			}
@@ -114,7 +130,9 @@ export function activate(context: vscode.ExtensionContext):
 			afterTask(event.execution.task, event.exitCode);
 		}),
 		vscode.tasks.onDidEndTask((event) => {
-			if (event.execution === playing) {
+			ended.add(event.execution);
+			if (event.execution === playing?.execution) {
+				playing.ended();
 				playing = undefined;
 				showButtons();
 			}
@@ -135,7 +153,11 @@ export function activate(context: vscode.ExtensionContext):
 			const selected = await vscode.window.showQuickPick(buildPlatforms(), { title: 'Build for platform' });
 			if (selected) { await runFile(uri, selected.args, 'build'); }
 		}),
-		vscode.commands.registerCommand('strict-vscode-client.stop', () => playing?.terminate()),
+		vscode.commands.registerCommand('strict-vscode-client.stop', () => {
+			plays++;
+			return stopPlaying();
+		}),
+		vscode.window.registerTerminalLinkProvider(strictLinks(() => language.allTypes().map((type) => type.file))),
 		vscode.commands.registerCommand('strict-vscode-client.release', async (uri?: vscode.Uri) => {
 			const selected = await vscode.window.showQuickPick(releasePlatforms(), { title: 'Release for platform' });
 			const build = selected && await runFile(uri, [selected.option], 'build');
@@ -151,7 +173,8 @@ export function activate(context: vscode.ExtensionContext):
 		registerRunLenses(),
 		registerLanguageStatus(strictRoot, () => strictRoots(...rootSearch()), (line) => output.appendLine(line))
 	);
-	return { failedTests: () => scrunch.failedTests(), isHeld: () => tester.isHeld(), ready: language.ready };
+	return { failedTests: () => scrunch.failedTests(), isHeld: () => tester.isHeld(),
+		playing: () => playing?.execution.task.name, ready: language.ready };
 }
 
 /** VS Code closes, reloads its window or turns this extension off and waits up to 5 s for it. */
@@ -203,22 +226,90 @@ function playButtons(): vscode.Disposable[] {
 	stop.text = '$(debug-stop) Stop';
 	release.text = '$(package) Release';
 	showButtons = () => {
+		stop.tooltip = playing ? `Stop ${path.basename(playing.execution.task.definition.file as string, '.strict')}` : undefined;
+		playing ? stop.show() : stop.hide();
 		const document = vscode.window.activeTextEditor?.document;
 		if (document?.languageId !== 'strict' || document.uri.scheme !== 'file') {
-			return [play, stop, release].forEach((item) => item.hide());
+			return [play, release].forEach((item) => item.hide());
 		}
-		const programs = runTargets(document.fileName);
+		const programs = runTargets(document.fileName, projectOf(document.fileName));
 		const name = programs.length === 1 ? path.basename(programs[0], '.strict') : '';
 		play.text = `$(play) ${name || 'Play'}`;
 		play.tooltip = `Run ${name || 'the program'} at once on the Strict VM (F5)`;
-		stop.tooltip = playing ? `Stop ${playing.task.name.replace(/^run /, '')}` : undefined;
 		release.tooltip = `Build the release of ${name || 'the program'} for a platform, then open the folder with its files`;
 		play.show();
-		playing ? stop.show() : stop.hide();
 		release.show();
 	};
 	showButtons();
-	return [play, stop, release, vscode.window.onDidChangeActiveTextEditor(showButtons)];
+	return [play, stop, release, vscode.window.onDidChangeActiveTextEditor(showButtons), vscode.workspace.onDidSaveTextDocument(showButtons)];
+}
+
+/** Ends the program of Play with everything it started and waits until it is gone. */
+async function stopPlaying(): Promise<void> {
+	const stopped = playing;
+	if (!stopped) {
+		return;
+	}
+	const wait = (what: Promise<void>) => Promise.race([what, new Promise((resolve) => setTimeout(resolve, stopMs))]);
+	if (!(stopped.execution.task.execution instanceof vscode.CustomExecution)) {
+		await wait(stopped.start);
+		const id = processIds.get(stopped.execution);
+		if (id !== undefined && playing === stopped) {
+			await stopTree(id);
+			await wait(stopped.end);
+		}
+	}
+	if (playing === stopped) {
+		stopped.execution.terminate();
+		await wait(stopped.end);
+	}
+}
+
+function programOf(execution: vscode.TaskExecution): NonNullable<typeof playing> {
+	let started = () => {};
+	let finished = () => {};
+	const start = new Promise<void>((resolve) => started = resolve);
+	const end = new Promise<void>((resolve) => finished = resolve);
+	if (processIds.has(execution)) {
+		started();
+	}
+	return { execution, start, started, end, ended: () => { started(); finished(); } };
+}
+
+/** Starts task as the program of Play once the one before is gone, undefined when a newer Play or Stop came first. */
+function play(task: StrictTask, turn: number, folder?: vscode.WorkspaceFolder): Promise<vscode.TaskExecution | undefined> {
+	const next = playTurn.then(async () => {
+		await stopPlaying();
+		const execution = turn === plays ? await execute(task, folder) : undefined;
+		if (execution && !ended.has(execution)) {
+			playing = programOf(execution);
+			showButtons();
+		}
+		if (execution && turn !== plays) {
+			await stopPlaying();
+		}
+		return execution;
+	});
+	playTurn = next.catch(() => undefined);
+	return next;
+}
+
+/** Links to the lines Strict prints in a terminal, `./Apps/Sum.strict:line 4` from the project folder and `Sum.strict:line 4` of
+ * a stack from any folder: VS Code itself only looks in the folder the program started in. */
+function strictLinks(files: () => string[]): vscode.TerminalLinkProvider<vscode.TerminalLink & { file: string; line: number }> {
+	return {
+		provideTerminalLinks: ({ line }) => terminalLinks(line, printedFolders(), files()).map((link) => ({ ...link,
+			tooltip: `Open ${path.basename(link.file)} in line ${link.line + 1}` })),
+		handleTerminalLink: async ({ file, line }) => {
+			await vscode.window.showTextDocument(vscode.Uri.file(file), { selection: new vscode.Range(line, 0, line, 0) });
+		}
+	};
+}
+
+/** Where a file printed in a terminal may be: beside the played program, in its project, the workspace or the base types. */
+function printedFolders(): string[] {
+	const root = strictRoot();
+	return [...played ? [path.dirname(played), projectOf(played)] : [], ...rootSearch()[1], ...root ? [root] : []];
 }
 
 /** Runs the Run method of uri (or the current file) with args natively, built first where Strict leaves the tests to the
@@ -227,50 +318,63 @@ async function runFile(uri: vscode.Uri | undefined, args: string[], command?: st
 	const editor = vscode.window.activeTextEditor?.document;
 	const target = uri?.fsPath ?? (editor?.languageId === 'strict' ? editor.uri.fsPath :
 		vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
-	const files = target ? runTargets(target) : [];
+	const files = target ? runTargets(target, projectOf(target)) : [];
 	const selected = files.length > 1 ? await vscode.window.showQuickPick(files.map((file) =>
 		({ label: path.basename(file), description: vscode.workspace.asRelativePath(file), file })), { title: 'Choose Strict program' }) : undefined;
 	if (files.length > 1 && !selected) { return; }
 	const file = selected?.file ?? files[0];
+	const isProgram = !command || command === 'run';
+	const turn = isProgram ? ++plays : 0;
 	const document = file ? await vscode.workspace.openTextDocument(vscode.Uri.file(file)) : undefined;
 	if (!document || document.languageId !== 'strict') {
 		void vscode.window.showErrorMessage('Open a .strict file to run.');
 		return;
 	}
-	if (document.isDirty && !(await document.save())) {
+	const project = projectOf(document.fileName);
+	const unsaved = vscode.workspace.textDocuments.filter((other) => other.isDirty && other.languageId === 'strict' &&
+		other.uri.scheme === 'file' && projectOf(other.fileName) === project);
+	if ((await Promise.all(unsaved.map((other) => other.save()))).includes(false)) {
+		void vscode.window.showErrorMessage('Not started, a changed file could not be saved.');
 		return;
 	}
 	const task = { type: 'strict', file: document.uri.fsPath, args, ...(command ? { command } : {}) };
 	const folder = vscode.workspace.getWorkspaceFolder(document.uri);
-	if (command === 'run') {
-		playing?.terminate();
-		playing = await execute(task, folder);
-		showButtons();
-		return playing;
+	if (!isProgram) {
+		return execute(task, folder);
+	}
+	played = task.file;
+	if (command) {
+		void stopPlaying();
+		const started = await play(task, turn, folder);
+		if (started) {
+			void showRedTests?.(project, unsaved.map((other) => other.fileName));
+		}
+		return started;
 	}
 	const root = strictRoot();
-	if (!command && root && vscode.workspace.workspaceFolders?.length && !nativeGame(task.file) &&
+	void stopPlaying();
+	if (root && vscode.workspace.workspaceFolders?.length && !nativeGame(task.file) &&
 		runMethods(document.getText()).length > 0 && await hasLastTests(root)) {
-		if (await exitCode({ type: 'strict', command: 'build', file: task.file }, folder) !== 0) {
+		if (await exitCode(() => play({ type: 'strict', command: 'build', file: task.file }, turn, folder)) !== 0 || turn !== plays) {
 			return;
 		}
 		justBuilt.add(task.file);
 	}
-	return execute(task, folder);
+	return play(task, turn, folder);
 }
 
 /** Runs a task to its end, undefined when its process did not start. */
-async function exitCode(definition: StrictTask, scope?: vscode.WorkspaceFolder): Promise<number | undefined> {
+async function exitCode(start: () => Promise<vscode.TaskExecution | undefined>): Promise<number | undefined> {
 	const codes = new Map<vscode.TaskExecution, number | undefined>();
-	let ended = () => {};
+	let changed = () => {};
 	const listeners = [
-		vscode.tasks.onDidEndTaskProcess((event) => { codes.set(event.execution, event.exitCode); ended(); }),
-		vscode.tasks.onDidEndTask(({ execution }) => { codes.set(execution, codes.get(execution)); ended(); })
+		vscode.tasks.onDidEndTaskProcess((event) => { codes.set(event.execution, event.exitCode); changed(); }),
+		vscode.tasks.onDidEndTask(({ execution }) => { codes.set(execution, codes.get(execution)); changed(); })
 	];
 	try {
-		const execution = await execute(definition, scope);
+		const execution = await start();
 		while (execution && !codes.has(execution)) {
-			await new Promise<void>((resolve) => ended = resolve);
+			await new Promise<void>((resolve) => changed = resolve);
 		}
 		return execution && codes.get(execution);
 	} finally {
@@ -327,7 +431,8 @@ async function runTask(definition: vscode.TaskDefinition, scope?: vscode.Workspa
 	const { name, args, cwd, folder, source } = strictCommand(definition as StrictTask, root, scope);
 	const strict = path.join(root, compilerFile);
 	const isLater = !definition.command || testsLater(definition as StrictTask);
-	const matcher = !isLater || !await hasLastTests(root) ? '$strict' : definition.command ? '$strict-build' : '$strict-run';
+	// The editor marks errors itself, those of a program are read and opened in its terminal.
+	const matcher = definition.command === 'run' ? [] : !isLater || !await hasLastTests(root) ? '$strict' : definition.command ? '$strict-build' : '$strict-run';
 	const env = { ...androidEnvironment(), ...(isLater ? {} : withoutLastTests),
 		...(definition.command === 'run' ? { STRICT_SERVER: '0' } : {}) };
 	const game = !definition.command ? nativeGame(source) : undefined;
@@ -337,6 +442,7 @@ async function runTask(definition: vscode.TaskDefinition, scope?: vscode.Workspa
 			: new vscode.CustomExecution(async () => processTerminal(strict, args, cwd, undefined, env));
 	const task = new vscode.Task(definition, scope ?? vscode.TaskScope.Workspace, name, 'strict', execution,
 		folder && normalizeFsPath(folder) === normalizeFsPath(cwd) ? matcher : []);
+	task.presentationOptions = { clear: true, showReuseMessage: false };
 	task.group = definition.command === 'test' ? vscode.TaskGroup.Test
 		: definition.command === 'build' ? vscode.TaskGroup.Build : undefined;
 	return task;
@@ -413,6 +519,9 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	private readonly slowValues = new SlowValues();
 	/** Waits for the tests of the last build in each project folder, the next build ends it. */
 	private readonly lastTests = new Map<string, AbortController>();
+	/** Files changed since their last finished test. */
+	private readonly edited = new Set<string>();
+	private redTests: AbortController | undefined;
 	private running = 0;
 	/** The folder `strict check` runs for, one at a time beside the tests. */
 	private checking: string | undefined;
@@ -600,6 +709,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	 * unsaved text are not tested themselves, the lines of the results would be those of the disk. */
 	public async changed(changed: string[], deleted: string[] = [], unsaved: string[] = []): Promise<void> {
 		this.revision++; this.failedStamps.clear();
+		changed.forEach((file) => this.edited.add(file));
 		const added = changed.filter((file) => !this.files.has(file));
 		changed.forEach((file) => this.files.add(file));
 		deleted.forEach((file) => this.forget(file));
@@ -621,6 +731,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		this.traces.get(file)?.abort();
 		this.queue.delete(file);
 		this.files.delete(file);
+		this.edited.delete(file);
 		this.outcomes.delete(file);
 		this.retests.delete(file);
 		delete this.cache[file]; this.saveCache();
@@ -704,7 +815,26 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			output.appendLine(`Tests of the last build in ${project}:\n${run.output}`);
 			return;
 		}
+		await this.tellFailures(failures);
+	}
+
+	/** Tells about red tests in project once the edited files and the just saved ones are tested, their marks are shown anyway. */
+	public async showRedTests(project: string, saved: string[]): Promise<void> {
+		this.redTests?.abort();
+		const abort = this.redTests = new AbortController();
+		const files = new Map([...this.edited, ...saved].map((file) => [normalizeFsPath(file), file]));
+		await this.retest([...files.values()].filter((file) => projectOf(file) === project));
+		if (!abort.signal.aborted) {
+			await this.tellFailures(this.scrunch().failedTests().filter((failed) => projectOf(failed.file) === project));
+		}
+	}
+
+	/** One short message about failures, its button opens the first one. */
+	private async tellFailures(failures: Array<{ file: string; line: number; message: string }>): Promise<void> {
 		const [first] = failures;
+		if (!first) {
+			return;
+		}
 		const show = 'Show';
 		const text = `${path.basename(first.file)}:${first.line + 1}: ${first.message}`;
 		if (await vscode.window.showWarningMessage(failures.length === 1 ? `Test failed in ${text}` :
@@ -869,6 +999,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			this.queue.add(file);
 			return;
 		}
+		this.edited.delete(file);
 		const counts = withLines ? lineCounts(result.output, project) : undefined;
 		if (counts?.length === 0) {
 			output.appendLine(`${file}: coverage needs a native build of its tests, it failed:\n${result.output}`);

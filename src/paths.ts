@@ -56,6 +56,17 @@ export function resolveIn(printed: string, folders: string[]): string {
 	return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0];
 }
 
+/** The places in line of a terminal like `./Apps/Sum.strict:line 4` with their zero based line, in the first of folders that has the
+ * file, else in one of files with that name: a stack only has names. */
+export function terminalLinks(line: string, folders: string[], files: string[]):
+	Array<{ startIndex: number; length: number; file: string; line: number }> {
+	return [...line.matchAll(/([^\s"'()]+\.strict):(?:line )?(\d+)/g)].flatMap((match) => {
+		const candidate = resolveIn(match[1], folders);
+		const file = candidate && fs.existsSync(candidate) ? candidate : files.find((other) => path.basename(other) === match[1]);
+		return file ? [{ startIndex: match.index, length: match[0].length, file, line: Math.max(0, Number(match[2]) - 1) }] : [];
+	});
+}
+
 /** Whether file or one of its folders is in ignored, normalized paths like gitIgnored returns them. */
 export function isIgnoredBy(file: string, ignored: Set<string>): boolean {
 	for (let entry = file; path.dirname(entry) !== entry; entry = path.dirname(entry)) {

@@ -256,6 +256,22 @@ export function stopProcess(child: ChildProcess): void {
 	}
 }
 
+/** Ends the process id and all it started, resolves once that is done or it was gone already. */
+export function stopTree(id: number): Promise<void> {
+	return new Promise((resolve) => {
+		if (process.platform === 'win32') {
+			spawn('taskkill', ['/pid', String(id), '/t', '/f'], { windowsHide: true }).on('error', () => resolve()).on('close', () => resolve());
+			return;
+		}
+		try {
+			process.kill(-id);
+		} catch {
+			// it ended or leads no group, the terminal ends it
+		}
+		resolve();
+	});
+}
+
 /** Why `strict test` printed no summary: the error it reports with its location or its timeout, else what it printed and its
  * exit code. Nothing crashed when it stopped at a test over its time budget, that test failed. */
 export function crashText(run: StrictRun): string | undefined {

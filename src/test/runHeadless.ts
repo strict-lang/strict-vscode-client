@@ -2,7 +2,8 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { runProcess } from '../nativeCompiler';
+import { runProcess, runStrict } from '../nativeCompiler';
+import { compilerFile } from '../paths';
 import { delay, openEditor } from './headless';
 
 const parts = 4;
@@ -19,6 +20,13 @@ async function createNeighbour(folder: string): Promise<void> {
 	}
 }
 
+/** Ends the servers of each strict the tests copied into folder, they would keep their memory for hours. */
+async function stopCopies(folder: string): Promise<void> {
+	const copies = path.join(folder, 'obj');
+	const roots = fs.existsSync(copies) ? fs.readdirSync(copies).map((name) => path.join(copies, name)) : [];
+	await Promise.all(roots.filter((root) => fs.existsSync(path.join(root, compilerFile))).map((root) => runStrict(root, ['stop'])));
+}
+
 async function runPart(part: number): Promise<boolean> {
 	const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-vscode-'));
 	const workspace = path.join(folder, 'Workspace');
@@ -33,6 +41,7 @@ async function runPart(part: number): Promise<boolean> {
 		console.log(`VS Code tests of part ${part + 1} ended with ${code}`);
 		return code === 0;
 	} finally {
+		await stopCopies(workspace);
 		try {
 			fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 		} catch (error) {

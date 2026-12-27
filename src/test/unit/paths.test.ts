@@ -11,7 +11,7 @@ import {
 	normalizeFsPath,
 	projectFolder,
 	resolveIn,
-	strictDocumentSelector,
+	strictDocumentSelector, terminalLinks,
 	strictRoots
 } from '../../paths';
 
@@ -161,5 +161,23 @@ suite('paths', () => {
 			'{**/obj/**,[dD][aA][tT][aA]/**,[gG][aA][mM][eE][sS]/[oO][lL][dD] [cC][oO][pP][yY]/**}');
 		const many = new Set(Array.from({ length: 300 }, (_, index) => `c:/code/server/deep/${index}`).concat('c:/code/server/7'));
 		assert.match(excludedFolders([], 'C:/Code/Server', many), /^\{7\/\*\*,(?:[^,]+,){98}[^,]+\}$/);
+	});
+
+	test('terminal lines link to files of the program folder, its project, else by name', () => {
+		const project = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-links-'));
+		try {
+			const apps = path.join(project, 'Apps');
+			const wrong = path.join(apps, 'Wrong.strict'), helper = path.join(project, 'Common', 'Helper.strict');
+			fs.mkdirSync(apps); fs.mkdirSync(path.dirname(helper));
+			fs.writeFileSync(wrong, ''); fs.writeFileSync(helper, '');
+			const links = (line: string) => terminalLinks(line, [apps, project], [helper]).map((link) =>
+				[line.substr(link.startIndex, link.length), link.file, link.line]);
+			assert.deepStrictEqual(links('./Apps/Wrong.strict:line 2: NameNotFound: missing'), [['./Apps/Wrong.strict:line 2', wrong, 1]]);
+			assert.deepStrictEqual(links('\tat Wrong.Run in Wrong.strict:line 4'), [['Wrong.strict:line 4', wrong, 3]]);
+			assert.deepStrictEqual(links('\tat Helper.Half in Helper.strict:line 7'), [['Helper.strict:line 7', helper, 6]]);
+			assert.deepStrictEqual(links('\tat Gone.Run in Gone.strict:line 4'), []);
+		} finally {
+			fs.rmSync(project, { recursive: true });
+		}
 	});
 });

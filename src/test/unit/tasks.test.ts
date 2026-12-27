@@ -72,7 +72,7 @@ suite('tasks', () => {
 			{ name: 'build Hello.strict', args: ['build', 'Hello.strict'], cwd: work });
 	});
 
-	test('run starts on the VM with its arguments, a game in its own folder beside Content', () => {
+	test('run starts on the VM with its arguments in the folder of its program', () => {
 		const game = path.join(tempRoot, 'Played', 'Games', 'Torin');
 		fs.mkdirSync(path.join(game, 'Content'), { recursive: true });
 		fs.mkdirSync(path.join(tempRoot, 'Played', '.git'));
@@ -80,7 +80,41 @@ suite('tasks', () => {
 		assert.deepStrictEqual(taskCommand({ type: 'strict', command: 'run', file: 'Games/Torin/Torin.strict' }, played, [played], tempRoot),
 			{ name: 'run Torin.strict', args: ['run', 'Torin.strict'], cwd: game });
 		assert.deepStrictEqual(taskCommand({ type: 'strict', command: 'run', file: 'Games/Sum.strict', args: ['5'] }, played, [played], tempRoot),
-			{ name: 'run Sum.strict', args: ['run', 'Games/Sum.strict', '5'], cwd: played });
+			{ name: 'run Sum.strict', args: ['run', 'Sum.strict', '5'], cwd: path.join(played, 'Games') });
+		const plain = path.join(tempRoot, 'WithoutGit');
+		assert.deepStrictEqual(taskCommand({ type: 'strict', command: 'run', file: 'Apps/Sum.strict' }, plain, [plain], tempRoot),
+			{ name: 'run Sum.strict', args: ['run', 'Apps/Sum.strict'], cwd: plain }, 'Strict finds types of other folders only from there');
+	});
+
+	test('a helper file runs the program of its folder or of one above it, several programs are all offered', () => {
+		const project = path.join(tempRoot, 'Helped');
+		const write = (name: string, source: string) => {
+			fs.mkdirSync(path.dirname(path.join(project, name)), { recursive: true });
+			fs.writeFileSync(path.join(project, name), source);
+			return path.join(project, name);
+		};
+		const run = 'Run\n\tlogger.Log(1)\n';
+		const help = 'has number\n';
+		const rocket = write('Games/Rocket/Rocket.strict', run);
+		write('Games/Rocket/Checks.strict', run);
+		const several = [write('Tools/First.strict', run), write('Tools/Second.strict', run)];
+		assert.deepStrictEqual(runTargets(write('Games/Rocket/Flight/Wing.strict', help), project), [rocket]);
+		assert.deepStrictEqual(runTargets(write('Games/Rocket/Ship.strict', help), project), [rocket]);
+		assert.deepStrictEqual(runTargets(path.join(project, 'Games/Rocket/Checks.strict'), project), [path.join(project, 'Games/Rocket/Checks.strict')]);
+		assert.deepStrictEqual(runTargets(write('Tools/Helper.strict', help), project), several);
+		assert.deepStrictEqual(runTargets(path.join(project, 'Tools'), project), several);
+		const alone = write('Library/Alone.strict', help);
+		assert.deepStrictEqual(runTargets(alone, path.join(project, 'Library')), [alone], 'not above the project');
+	});
+
+	test('a Run with tests is a program when it needs no values, returns nothing or an exit code', () => {
+		const isProgram = (header: string) => runMethods(`${header}\n\tRun(0, 5) is Error("Unsupported: 5")\n\tlogger.Log(1)\n`).length === 1;
+		for (const header of ['Run(abortAfterFrame Number = 0, headless Boolean = false)', 'Run slow', 'Run Number', 'Run(arguments Texts) Number slow']) {
+			assert.ok(isProgram(header), header);
+		}
+		for (const header of ['Run(tool Text, seconds Number) ProcessResult slow', 'Run List(Particle)', 'Run(path Text)', 'Run Text native']) {
+			assert.ok(!isProgram(header), header);
+		}
 	});
 
 	test('releasePlatforms start with the own platform, each with its strict build option and Release folder', () => {

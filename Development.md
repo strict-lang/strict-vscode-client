@@ -65,13 +65,14 @@ Saved tasks can pass arguments:
 }
 ```
 
-Set `"command"` to `"test"`, `"check"`, `"build"` or `"update"` to run that command on `file` instead.
+Set `"command"` to `"run"` (at once on the Strict VM), `"test"`, `"check"`, `"build"` or `"update"` to run that command on `file` instead.
 `$strict` problem matcher reads test failures, validation issues and errors relative to workspace folder.
 `$strict-run` and `$strict-build` leave out failed tests, for a Strict that knows `strict test --last` (asked once with `strict help`).
 There **Strict: Build and Run Native Executable** runs `strict build <file>`, starts the program and beside it `strict test --last`, whose red files are tested in the editor.
 Tests, checks and traces of the editor run with `STRICT_LATER=0`, else each would repeat the red tests of the last build.
 
 Extension runs commands in file's git repository, else workspace folder, else file's folder. Paths use `/`.
+Play (`strict run`) starts in the program's own folder. Without git and `Content` it starts in the workspace folder, Strict finds the types of other folders only from there.
 You can reproduce checks directly: `strict test <file>`, `strict check <folder>`, `strict build <file>`.
 `strict test <file> -` reads edited source from stdin; coverage adds `lines`. Program arguments follow base-types root:
 `strict <file> <root> <arguments>`. Package updates run as `strict update .` in target folder.

@@ -139,7 +139,7 @@
           {
             "id": "hello",
             "title": "Hello World",
-            "description": "Create a Strict file, type `run` and press **Tab** for a `Run` method, save it as **Hello.strict**. Run it with **Ctrl+Shift+R** or **Run** above `Run`.\n[New Strict File](command:workbench.action.files.newUntitledFile?%7B%22languageId%22%3A%22strict%22%7D)",
+            "description": "Create a Strict file, type `run` and press **Tab** for a `Run` method, save it as **Hello.strict**. Run it with **F5** or **Run** above `Run`.\n[New Strict File](command:workbench.action.files.newUntitledFile?%7B%22languageId%22%3A%22strict%22%7D)",
             "media": {
               "markdown": "media/hello.md"
             },
@@ -329,7 +329,7 @@
       {
         "command": "strict-vscode-client.runFile",
         "key": "f5",
-        "when": "editorLangId == strict && !inDebugMode"
+        "when": "resourceLangId == strict && !inDebugMode"
       }
     ],
     "taskDefinitions": [
@@ -353,17 +353,21 @@
           "command": {
             "type": "string",
             "enum": [
+              "run",
               "test",
               "check",
               "build",
               "update"
             ],
-            "description": "strict command run on file instead of its Run method: test, check, build (native executable) or update (packages)"
+            "description": "strict command run on file instead of building and starting its Run method: run (at once on the Strict VM), test, check, build (native executable) or update (packages)"
           }
         }
       }
     ],
     "configurationDefaults": {
+      "terminal.integrated.commandsToSkipShell": [
+        "strict-vscode-client.runFile"
+      ],
       "files.exclude": {
         "**/*.strictbinary": true,
         "**/*.slowpassed": true,
