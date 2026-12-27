@@ -1,8 +1,8 @@
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
-import { crashText, memoryNow, runStrict, StrictRun, testDuration, testProcesses, testResults } from './nativeCompiler';
-import { compilerFile, strictPath } from './paths';
+import { crashText, hasCommand, memoryNow, runStrict, StrictRun, testDuration, testProcesses, testResults } from './nativeCompiler';
+import { strictPath } from './paths';
 import { isTest, typeNameFromPath } from './scrunchDiscover';
 import {
 	isNamed, keywords, parseType, resolve, Resolved, Scope, splitArguments, StrictMethod, StrictType, typeNamed
@@ -20,7 +20,6 @@ const wordOperators = new Set(['and', 'or', 'xor', 'is']);
 const minimumCopyTokens = 12;
 const maximumCandidates = 32;
 const normalizedBodies = new WeakMap<StrictMethod, { tokens: string; count: number; names: string[] }>();
-const suggestionCommands = new Map<string, Promise<boolean>>();
 
 // Matches tokens with consistent renaming; reordered or partially changed copies do not match.
 export function copiedFrom(method: StrictMethod, own: StrictType, types: StrictType[]): ExistingCall | undefined {
@@ -314,16 +313,7 @@ export async function passingBodies(root: string, project: string, file: string,
 	if (isCancelled()) {
 		return [];
 	}
-	const compiler = path.join(root, compilerFile);
-	const key = `${compiler}:${fs.statSync(compiler).mtimeMs}`;
-	let command = suggestionCommands.get(key);
-	if (!command) {
-		suggestionCommands.clear();
-		command = runStrict(root, ['help'], { cwd: project }).then((run) =>
-			run.exitCode === 0 && /^strict suggest /m.test(run.output));
-		suggestionCommands.set(key, command);
-	}
-	if (await command) {
+	if (await hasCommand(root, 'strict suggest')) {
 		if (isCancelled()) {
 			return [];
 		}

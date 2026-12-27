@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, gitIgnored, isOnDemand, lineCounts, lineValues,
+	lastFailures, affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, gitIgnored, isOnDemand, lineCounts, lineValues,
 	movedLine, nextProblem, runProcess, startProcess, stopProcess, testProcesses, testResults, trackedFolders,
 	withoutLocation
 } from '../../nativeCompiler';
@@ -582,5 +582,18 @@ suite('native compiler', () => {
 		assert.deepStrictEqual([0, 1, 2, 3, 4].map((line) => movedLine(before, after, line)), [0, 1, undefined, 4, 5]);
 		assert.deepStrictEqual([0, 1, 3].map((line) => movedLine(after, before, line)), [0, 1, undefined]);
 		assert.strictEqual(movedLine(before, before, 2), 2);
+	});
+
+	test('strict test --last tells red tests with what they got, errors and files not tested yet', () => {
+		const project = path.resolve('Project');
+		assert.deepStrictEqual(lastFailures(['Test failed: Score(4).Points is 9 in Points at Engine/Score.strict:line 3 (0.1 ms)', '  got: 8',
+			'1 tests failed in ./Engine/Score.strict', 'Test failed: 3 is in (1, 2) in Has at Has.strict:line 5', '  got: false',
+			'\tat Number.Half in Number.strict:line 7', './Engine/Level.strict:line 4: NameNotFound: numbr',
+			'Not tested yet: ./Engine/Open.strict', ''].join('\r\n'), project), {
+			failures: [{ file: path.join(project, 'Engine', 'Score.strict'), line: 2, message: 'Score(4).Points is 9, got 8' },
+				{ file: path.join(project, 'Has.strict'), line: 4, message: '3 is in (1, 2), got false' },
+				{ file: path.join(project, 'Engine', 'Level.strict'), line: 3, message: 'NameNotFound: numbr' }],
+			untested: [path.join(project, 'Engine', 'Open.strict')] });
+		assert.deepStrictEqual(lastFailures('All tests of the last build passed\n', project), { failures: [], untested: [] });
 	});
 });

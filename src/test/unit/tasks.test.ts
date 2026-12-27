@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { buildPlatforms, detectedTasks, nativeGame, releasePlatforms, runMethods, runTargets, taskCommand } from '../../tasks';
+import { buildPlatforms, detectedTasks, nativeGame, releasePlatforms, runMethods, runTargets, taskCommand, testsLater } from '../../tasks';
 
 suite('tasks', () => {
 	test('native game runs where strict build delivers it, beside its source and Content', () => {
@@ -115,6 +115,28 @@ suite('tasks', () => {
 		const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8'));
 		const hidden = manifest.contributes.configurationDefaults['files.exclude'];
 		assert.deepStrictEqual([hidden['**/*.new.exe'], hidden['**/*.old.exe']], [true, true]);
+	});
+
+	test('failed tests are no problems of a build or program that leaves them to the background, its errors are', () => {
+		const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8'));
+		const isProblem = (name: string, line: string) => new RegExp(manifest.contributes.problemMatchers.find(
+			(matcher: { name: string }) => matcher.name === name).pattern.regexp).test(line);
+		for (const name of ['strict-run', 'strict-build']) {
+			assert.ok(isProblem(name, 'Examples/Bag.strict:line 4: NameNotFound: prces'));
+			assert.ok(isProblem(name, 'ParsingFailed: number * * 2 in ./../Work/Broken.strict:4'));
+			for (const line of ['Tests of the last build failed:', 'Test failed: Score(4).Points is 9 in Points at Engine/Score.strict:line 3 (0.1 ms)',
+				'  got: 8', '1 tests failed in ./Engine/Score.strict']) {
+				assert.ok(!isProblem(name, line), line);
+			}
+		}
+		const frame = '\tat Character.from in Character.strict:line 10';
+		assert.deepStrictEqual(['strict-run', 'strict-build'].map((name) => isProblem(name, frame)), [true, false]);
+	});
+
+	test('only a plain or fast build leaves its tests to the background', () => {
+		const build = (...args: string[]) => testsLater({ type: 'strict', command: 'build', file: 'A.strict', args });
+		assert.deepStrictEqual([build(), build('fast'), build('web'), build('windows'), testsLater({ type: 'strict', command: 'test', file: '.' }),
+			testsLater({ type: 'strict', file: 'A.strict' })], [true, true, false, false, false, false]);
 	});
 
 	test('the $strict problem matcher reads check issues, failed tests, errors and stack frames, not passed tests', () => {

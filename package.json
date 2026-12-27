@@ -46,6 +46,12 @@
         "icon": "$(play-circle)"
       },
       {
+        "command": "strict-vscode-client.runNative",
+        "title": "Run File Natively",
+        "category": "Strict",
+        "icon": "$(run-all)"
+      },
+      {
         "command": "strict-vscode-client.stop",
         "title": "Stop Running Program",
         "category": "Strict",
@@ -536,6 +542,40 @@
         ],
         "pattern": {
           "regexp": "^(?!.*\\.strict:line \\d+: Hint: )(?=\\s*(?:(?:(?! (?:at|in) ).)+?\\.strict:line \\d+: )?(.*?)(?: (?:at|in) (?:(?! (?:at|in) ).)+?\\.strict:(?:line )?\\d+.*)?$)(?:Test failed: .*? at |\\w+: .*? in |\\s+at \\S+ in )?((?:(?! (?:at|in) ).)+?\\.strict):(?:line )?(\\d+)",
+          "message": 1,
+          "file": 2,
+          "line": 3
+        }
+      },
+      {
+        "name": "strict-run",
+        "label": "Strict errors of a program, its failed tests are shown by the editor",
+        "owner": "strict-task",
+        "source": "strict",
+        "severity": "error",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(?!Test failed: )(?!.*\\.strict:line \\d+: Hint: )(?=\\s*(?:(?:(?! (?:at|in) ).)+?\\.strict:line \\d+: )?(.*?)(?: (?:at|in) (?:(?! (?:at|in) ).)+?\\.strict:(?:line )?\\d+.*)?$)(?:Test failed: .*? at |\\w+: .*? in |\\s+at \\S+ in )?((?:(?! (?:at|in) ).)+?\\.strict):(?:line )?(\\d+)",
+          "message": 1,
+          "file": 2,
+          "line": 3
+        }
+      },
+      {
+        "name": "strict-build",
+        "label": "Strict errors of a build, its failed tests are shown by the editor",
+        "owner": "strict-task",
+        "source": "strict",
+        "severity": "error",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(?!Test failed: |\\s+at )(?!.*\\.strict:line \\d+: Hint: )(?=\\s*(?:(?:(?! (?:at|in) ).)+?\\.strict:line \\d+: )?(.*?)(?: (?:at|in) (?:(?! (?:at|in) ).)+?\\.strict:(?:line )?\\d+.*)?$)(?:Test failed: .*? at |\\w+: .*? in |\\s+at \\S+ in )?((?:(?! (?:at|in) ).)+?\\.strict):(?:line )?(\\d+)",
           "message": 1,
           "file": 2,
           "line": 3
