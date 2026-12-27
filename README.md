@@ -9,7 +9,7 @@ Use `run` snippet for a program, or write a method header followed by its tests 
 
 | Action | Shortcut or command |
 | --- | --- |
-| Play current file or game | **Play** in the status bar, **F5**, **Ctrl+Shift+R** (macOS **Cmd+Shift+R**) or editor play button |
+| Play current file or game | **Play** in the status bar, **F5** or editor play button |
 | Stop it | **Stop** in the status bar while it runs |
 | Release for a platform | **Release** in the status bar: builds for the chosen platform (yours first), then opens the folder with its files |
 | Run with arguments | **Strict: Run File with Arguments...** |
@@ -23,7 +23,7 @@ Use `run` snippet for a program, or write a method header followed by its tests 
 
 Right-click a file or game folder in Explorer to run or build it.
 Play starts the program at once on the Strict VM, without a build or debugger. On a helper file it looks for the game's entry point.
-**Strict: Run File Natively** builds the program first and starts its executable. With a Strict that tests in the background it starts at once: a red test is marked in its file and told in a short message, the program goes on.
+**Strict: Build and Run Native Executable** (also in the context menus) builds the program first and starts its executable. With a Strict that tests in the background it starts at once: a red test is marked in its file and told in a short message, the program goes on.
 Use **Strict: Select Strict Folder** to choose a compiler. The Strict output channel shows its path and version.
 
 ## Editing

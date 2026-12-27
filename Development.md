@@ -68,7 +68,7 @@ Saved tasks can pass arguments:
 Set `"command"` to `"test"`, `"check"`, `"build"` or `"update"` to run that command on `file` instead.
 `$strict` problem matcher reads test failures, validation issues and errors relative to workspace folder.
 `$strict-run` and `$strict-build` leave out failed tests, for a Strict that knows `strict test --last` (asked once with `strict help`).
-There **Strict: Run File Natively** runs `strict build <file>`, starts the program and beside it `strict test --last`, whose red files are tested in the editor.
+There **Strict: Build and Run Native Executable** runs `strict build <file>`, starts the program and beside it `strict test --last`, whose red files are tested in the editor.
 Tests, checks and traces of the editor run with `STRICT_LATER=0`, else each would repeat the red tests of the last build.
 
 Extension runs commands in file's git repository, else workspace folder, else file's folder. Paths use `/`.

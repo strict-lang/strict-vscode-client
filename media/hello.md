@@ -7,7 +7,7 @@ Run
 	logger.Log("Hello World")
 ```
 
-Run it with **Ctrl+Shift+R**, it prints in a terminal:
+Run it with **F5**, it prints in a terminal:
 
 ```
 strict Hello.strict

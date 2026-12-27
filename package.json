@@ -47,7 +47,7 @@
       },
       {
         "command": "strict-vscode-client.runNative",
-        "title": "Run File Natively",
+        "title": "Build and Run Native Executable",
         "category": "Strict",
         "icon": "$(run-all)"
       },
@@ -229,6 +229,11 @@
           "command": "strict-vscode-client.buildPlatform",
           "when": "resourceLangId == strict",
           "group": "strict@3"
+        },
+        {
+          "command": "strict-vscode-client.runNative",
+          "when": "resourceLangId == strict",
+          "group": "strict@2"
         }
       ],
       "commandPalette": [
@@ -271,6 +276,10 @@
         {
           "command": "strict-vscode-client.buildPlatform",
           "when": "resourceLangId == strict || workspaceFolderCount > 0"
+        },
+        {
+          "command": "strict-vscode-client.runNative",
+          "when": "resourceLangId == strict"
         }
       ],
       "explorer/context": [
@@ -298,16 +307,15 @@
           "command": "strict-vscode-client.buildPlatform",
           "when": "resourceExtname == .strict || explorerResourceIsFolder",
           "group": "strict@3"
+        },
+        {
+          "command": "strict-vscode-client.runNative",
+          "when": "resourceExtname == .strict || explorerResourceIsFolder",
+          "group": "strict@3"
         }
       ]
     },
     "keybindings": [
-      {
-        "command": "strict-vscode-client.runFile",
-        "key": "ctrl+shift+r",
-        "mac": "cmd+shift+r",
-        "when": "editorTextFocus && resourceLangId == strict"
-      },
       {
         "command": "editor.action.quickFix",
         "key": "alt+enter",
@@ -317,11 +325,6 @@
         "command": "strict-vscode-client.evaluate",
         "key": "shift+enter",
         "when": "editorTextFocus && resourceLangId == strict && editorHasSelection"
-      },
-      {
-        "command": "strict-vscode-client.buildNative",
-        "key": "f7",
-        "when": "editorLangId == strict"
       },
       {
         "command": "strict-vscode-client.runFile",
