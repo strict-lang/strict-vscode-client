@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { buildPlatforms, detectedTasks, nativeGame, runMethods, runTargets, taskCommand } from '../../tasks';
+import { buildPlatforms, detectedTasks, nativeGame, releasePlatforms, runMethods, runTargets, taskCommand } from '../../tasks';
 
 suite('tasks', () => {
 	test('native game runs where strict build delivers it, beside its source and Content', () => {
@@ -70,6 +70,24 @@ suite('tasks', () => {
 		const work = path.join(tempRoot, 'Work');
 		assert.deepStrictEqual(taskCommand({ type: 'strict', command: 'build', file: 'Hello.strict' }, work, [work], root),
 			{ name: 'build Hello.strict', args: ['build', 'Hello.strict'], cwd: work });
+	});
+
+	test('run starts on the VM with its arguments, a game in its own folder beside Content', () => {
+		const game = path.join(tempRoot, 'Played', 'Games', 'Torin');
+		fs.mkdirSync(path.join(game, 'Content'), { recursive: true });
+		fs.mkdirSync(path.join(tempRoot, 'Played', '.git'));
+		const played = path.join(tempRoot, 'Played');
+		assert.deepStrictEqual(taskCommand({ type: 'strict', command: 'run', file: 'Games/Torin/Torin.strict' }, played, [played], tempRoot),
+			{ name: 'run Torin.strict', args: ['run', 'Torin.strict'], cwd: game });
+		assert.deepStrictEqual(taskCommand({ type: 'strict', command: 'run', file: 'Games/Sum.strict', args: ['5'] }, played, [played], tempRoot),
+			{ name: 'run Sum.strict', args: ['run', 'Games/Sum.strict', '5'], cwd: played });
+	});
+
+	test('releasePlatforms start with the own platform, each with its strict build option and Release folder', () => {
+		const optionsOf = (platform: NodeJS.Platform) => releasePlatforms(platform).map((item) => `${item.option} ${item.label}`);
+		assert.deepStrictEqual(optionsOf('win32'), ['windows Windows', 'linux Linux', 'web Web', 'android Android']);
+		assert.deepStrictEqual(optionsOf('linux'), ['linux Linux', 'web Web', 'android Android']);
+		assert.deepStrictEqual(optionsOf('darwin'), ['macos MacOS', 'web Web', 'android Android', 'ios iOS']);
 	});
 
 	test('runMethods are the Run methods without tests, Run(numbers) needs arguments', () => {

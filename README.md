@@ -9,7 +9,9 @@ Use `run` snippet for a program, or write a method header followed by its tests 
 
 | Action | Shortcut or command |
 | --- | --- |
-| Run current file | **F5**, **Ctrl+Shift+R** (macOS **Cmd+Shift+R**) or editor play button |
+| Play current file or game | **Play** in the status bar, **F5**, **Ctrl+Shift+R** (macOS **Cmd+Shift+R**) or editor play button |
+| Stop it | **Stop** in the status bar while it runs |
+| Release for a platform | **Release** in the status bar: builds for the chosen platform (yours first), then opens the folder with its files |
 | Run with arguments | **Strict: Run File with Arguments...** |
 | Build executable after testing | **Strict: Build Native Executable** or **Build Native** CodeLens |
 | Build for a platform | **Strict: Build for Platform...** (Windows, Windows + Linux, Web; native Linux/macOS on those hosts) |
@@ -20,7 +22,7 @@ Use `run` snippet for a program, or write a method header followed by its tests 
 | Refresh copied packages | **Strict: Update Packages** |
 
 Right-click a file or game folder in Explorer to run or build it.
-F5 starts the program without a debugger. On a helper file it looks for the game's entry point.
+Play starts the program at once on the Strict VM, without a build or debugger. On a helper file it looks for the game's entry point.
 Use **Strict: Select Strict Folder** to choose a compiler. The Strict output channel shows its path and version.
 
 ## Editing

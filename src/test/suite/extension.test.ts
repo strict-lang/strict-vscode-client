@@ -78,7 +78,7 @@ suite('Extension Test Suite', () => {
 			const done = new Promise<void>((resolve, reject) => {
 				timeout = setTimeout(() => reject(new Error('Run task did not finish')), 30000);
 				listener = vscode.tasks.onDidEndTaskProcess((event) => {
-					if (event.execution.task.name === 'Run Sample') {
+					if (event.execution.task.name === 'run Sample.strict') {
 						if (event.exitCode === 0) { resolve(); } else { reject(new Error(`Run exited ${event.exitCode}`)); }
 					}
 				});

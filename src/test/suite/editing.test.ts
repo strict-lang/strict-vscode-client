@@ -88,18 +88,20 @@ suite('editing with the installed strict', function () {
 		assert.deepStrictEqual(problems(document), []);
 	});
 
-	test('F5 on a game builds it while tests wait, then starts its exe in its folder', async function () {
-		if (process.platform !== 'win32') {
-			this.skip();
-		}
-		const game = path.join(folder, 'Playing');
+	test('F5 on a game starts it at once on the VM in its folder without a build, Stop ends it', async () => {
+		const game = path.join(folder, 'Playing'), played = path.join(game, 'played.txt');
 		fs.mkdirSync(path.join(game, 'Content'), { recursive: true });
-		fs.writeFileSync(path.join(game, 'Playing.strict'), 'Run\n\tFile("played.txt").Append("played")\n');
-		await vscode.commands.executeCommand('strict-vscode-client.runFile', vscode.Uri.file(game));
-		await until('The build', isHeld, () => fs.readdirSync(game));
-		await until('The start', () => fs.existsSync(path.join(game, 'played.txt')), () => fs.readdirSync(game));
-		assert.ok(fs.existsSync(path.join(game, 'Playing.exe')));
-		assert.ok(!isHeld(), 'tests run again while the game runs');
+		fs.writeFileSync(path.join(game, 'Playing.strict'), 'Run\n\tfor as long as File("played.txt").Exists is false or ' +
+			'File("played.txt").Exists\n\t\tFile("played.txt").Write("played")\n');
+		const running = () => vscode.tasks.taskExecutions.filter((execution) => execution.task.name === 'run Playing.strict').length;
+			await vscode.commands.executeCommand('strict-vscode-client.runFile', vscode.Uri.file(game));
+		await until('The start', () => fs.existsSync(played), () => fs.readdirSync(game));
+		assert.ok(!fs.existsSync(path.join(game, 'Playing.exe')) && !isHeld(), 'nothing is built, tests go on');
+		assert.strictEqual(running(), 1);
+		await vscode.commands.executeCommand('strict-vscode-client.stop');
+		await until('The stop', () => running() === 0, running);
+		let written = 0;
+		await until('The end of its writing', () => written === (written = fs.statSync(played).mtimeMs), () => written);
 	});
 
 	test('a file changed on disk keeps its unsaved text and is tested once that is discarded', async () => {

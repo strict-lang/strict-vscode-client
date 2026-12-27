@@ -24,13 +24,18 @@ import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDisc
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
 import { atMostEvery, inSlices, manyAtOnce } from './slices';
 import { rememberClient, stopOwnServers } from './strictServers';
-import { buildPlatforms, detectedTasks, nativeGame, runTargets, StrictTask, taskCommand } from './tasks';
+import { buildPlatforms, detectedTasks, nativeGame, releasePlatforms, runTargets, StrictTask, taskCommand } from './tasks';
 
 const notFound = `${strictNotFound} (restart VS Code after changing PATH), or set strict.root`;
 let output: vscode.OutputChannel;
 let extensionPath: string;
 const builds = new Map<vscode.TaskExecution, () => void>();
 const taskEnds = new Map<vscode.TaskExecution, () => void>();
+/** The program Play started, until it ends or Stop ends it. */
+let playing: vscode.TaskExecution | undefined;
+/** Release builds and the folder strict puts their files into, opened once they succeeded. */
+const releases = new Map<vscode.TaskExecution, string>();
+let showButtons = () => { };
 /** VS Code reports the process of a task this long after its start at most. */
 const taskStartMs = 5000;
 /** Pauses SCrunch until the returned function is called. */
@@ -91,10 +96,19 @@ export function activate(context: vscode.ExtensionContext):
 			}
 		}),
 		vscode.tasks.onDidEndTaskProcess((event) => {
+			const released = event.exitCode === 0 ? releases.get(event.execution) : undefined;
+			if (released) {
+				void vscode.env.openExternal(vscode.Uri.file(fs.existsSync(released) ? released : path.dirname(released)));
+			}
+			releases.delete(event.execution);
 			taskEnds.get(event.execution)?.();
 			taskEnds.delete(event.execution);
 		}),
 		vscode.tasks.onDidEndTask((event) => {
+			if (event.execution === playing) {
+				playing = undefined;
+				showButtons();
+			}
 			builds.get(event.execution)?.();
 			builds.delete(event.execution);
 		}),
@@ -112,6 +126,15 @@ export function activate(context: vscode.ExtensionContext):
 			const selected = await vscode.window.showQuickPick(buildPlatforms(), { title: 'Build for platform' });
 			if (selected) { await runFile(uri, selected.args, 'build'); }
 		}),
+		vscode.commands.registerCommand('strict-vscode-client.stop', () => playing?.terminate()),
+		vscode.commands.registerCommand('strict-vscode-client.release', async (uri?: vscode.Uri) => {
+			const selected = await vscode.window.showQuickPick(releasePlatforms(), { title: 'Release for platform' });
+			const build = selected && await runFile(uri, [selected.option], 'build');
+			if (build) {
+				releases.set(build, path.join(path.dirname(build.task.definition.file as string), 'Release', selected.label));
+			}
+		}),
+		...playButtons(),
 		vscode.commands.registerCommand('strict-vscode-client.buildNative', (uri?: vscode.Uri) => runFile(uri, [], 'build')),
 		vscode.commands.registerCommand('strict-vscode-client.updatePackages', (uri?: vscode.Uri) => updatePackages(uri)),
 		vscode.commands.registerCommand('strict-vscode-client.getStarted', () =>
@@ -157,8 +180,41 @@ function projectOf(target: string): string {
 	return projectFolder(target, rootSearch()[1]);
 }
 
-/** Runs the Run method of uri (or the current file) with args, or command (build) on it. */
-async function runFile(uri: vscode.Uri | undefined, args: string[], command?: string): Promise<void> {
+/** Play, Stop (only while a program runs) and Release in the status bar while a Strict file is in front. */
+function playButtons(): vscode.Disposable[] {
+	const button = (name: string, command: string, priority: number) => {
+		const item = vscode.window.createStatusBarItem(`strict.${command}`, vscode.StatusBarAlignment.Left, priority);
+		item.name = `Strict ${name}`;
+		item.command = `strict-vscode-client.${command}`;
+		return item;
+	};
+	const play = button('Play', 'runFile', 3);
+	const stop = button('Stop', 'stop', 2);
+	const release = button('Release', 'release', 1);
+	stop.text = '$(debug-stop) Stop';
+	release.text = '$(package) Release';
+	showButtons = () => {
+		const document = vscode.window.activeTextEditor?.document;
+		if (document?.languageId !== 'strict' || document.uri.scheme !== 'file') {
+			return [play, stop, release].forEach((item) => item.hide());
+		}
+		const programs = runTargets(document.fileName);
+		const name = programs.length === 1 ? path.basename(programs[0], '.strict') : '';
+		play.text = `$(play) ${name || 'Play'}`;
+		play.tooltip = `Run ${name || 'the program'} at once on the Strict VM (F5)`;
+		stop.tooltip = playing ? `Stop ${playing.task.name.replace(/^run /, '')}` : undefined;
+		release.tooltip = `Build the release of ${name || 'the program'} for a platform, then open the folder with its files`;
+		play.show();
+		playing ? stop.show() : stop.hide();
+		release.show();
+	};
+	showButtons();
+	return [play, stop, release, vscode.window.onDidChangeActiveTextEditor(showButtons)];
+}
+
+/** Runs the Run method of uri (or the current file) with args on the VM in place of the program Play started before, or
+ * command (build) on it. */
+async function runFile(uri: vscode.Uri | undefined, args: string[], command = 'run'): Promise<vscode.TaskExecution | undefined> {
 	const editor = vscode.window.activeTextEditor?.document;
 	const target = uri?.fsPath ?? (editor?.languageId === 'strict' ? editor.uri.fsPath :
 		vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
@@ -175,8 +231,13 @@ async function runFile(uri: vscode.Uri | undefined, args: string[], command?: st
 	if (document.isDirty && !(await document.save())) {
 		return;
 	}
-	await execute({ type: 'strict', file: document.uri.fsPath, args, ...(command ? { command } : {}) },
-		vscode.workspace.getWorkspaceFolder(document.uri));
+	if (command !== 'run') {
+		return execute({ type: 'strict', file: document.uri.fsPath, args, command }, vscode.workspace.getWorkspaceFolder(document.uri));
+	}
+	playing?.terminate();
+	playing = await execute({ type: 'strict', file: document.uri.fsPath, args, command }, vscode.workspace.getWorkspaceFolder(document.uri));
+	showButtons();
+	return playing;
 }
 
 /** `strict update` on the folder (else the workspace folder of the current file or the first one). */
@@ -189,15 +250,14 @@ async function updatePackages(uri?: vscode.Uri): Promise<void> {
 	}
 }
 
-async function execute(definition: StrictTask, scope?: vscode.WorkspaceFolder): Promise<void> {
+async function execute(definition: StrictTask, scope?: vscode.WorkspaceFolder): Promise<vscode.TaskExecution | undefined> {
 	const task = runTask(definition, scope);
-	if (task) {
-		await vscode.tasks.executeTask(task);
-	}
+	return task && vscode.tasks.executeTask(task);
 }
 
 /** `strict` task, also usable in tasks.json: { "type": "strict", "file": "Examples/FizzBuzz.strict", "args": [] }, with
- * "command": "test", "check", "build" or "update" strict runs that on the file or folder instead of its Run method. Problems
+ * "command": "test", "check", "build" or "update" strict runs that on the file or folder instead of its Run method, "run"
+ * runs it on the VM in its own process (no server, so ending the task ends the program and its window). Problems
  * ($strict) only when strict runs in the workspace folder they are read relative to, terminal links in any folder of the window. */
 function runTask(definition: vscode.TaskDefinition, scope?: vscode.WorkspaceFolder | vscode.TaskScope): vscode.Task | undefined {
 	const root = strictRoot();
@@ -210,10 +270,11 @@ function runTask(definition: vscode.TaskDefinition, scope?: vscode.WorkspaceFold
 	const strict = path.join(root, compilerFile);
 	const source = path.resolve(folder ?? root, definition.file as string);
 	const game = !definition.command ? nativeGame(source) : undefined;
+	const env = definition.command === 'run' ? { STRICT_SERVER: '0' } : androidEnvironment();
 	const execution = game ? new vscode.CustomExecution(async () => processTerminal(strict,
 		['build', strictPath(cwd, source)], cwd, { ...game, args: definition.args as string[] ?? [] }))
-		: vscode.workspace.workspaceFolders?.length ? new vscode.ProcessExecution(strict, args, { cwd, env: androidEnvironment() })
-			: new vscode.CustomExecution(async () => processTerminal(strict, args, cwd, undefined, androidEnvironment()));
+		: vscode.workspace.workspaceFolders?.length ? new vscode.ProcessExecution(strict, args, { cwd, env })
+			: new vscode.CustomExecution(async () => processTerminal(strict, args, cwd, undefined, env));
 	const task = new vscode.Task(definition, scope ?? vscode.TaskScope.Workspace, name, 'strict', execution,
 		folder && normalizeFsPath(folder) === normalizeFsPath(cwd) ? '$strict' : []);
 	task.group = definition.command === 'test' ? vscode.TaskGroup.Test

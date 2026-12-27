@@ -5,7 +5,7 @@ import { discoverStrictTests, DiscoveredMethod } from './scrunchDiscover';
 import { gitIgnored } from './nativeCompiler';
 import { strictFilesAsync } from './strictIndex';
 
-/** `strict` task: runs the Run method of file, or command (test, check, build, update) on a file or folder. */
+/** `strict` task: runs the Run method of file natively, or command (run on the VM, test, check, build, update) on a file or folder. */
 export type StrictTask = { type: string; file: string; command?: string; args?: string[] };
 
 /** Run methods without tests are programs (`Run(numbers)` ones take arguments), a Run with tests is a normal method. */
@@ -14,15 +14,18 @@ export function runMethods(source: string): DiscoveredMethod[] {
 }
 
 /** Name and `strict` arguments of a task with its file relative to folder, run in the project folder (cwd) of that file, an
- * update in the folder it refreshes (Strict copies packages into the cwd), arguments after the base types in root. */
+ * update in the folder it refreshes (Strict copies packages into the cwd), arguments after the base types in root. A run on the
+ * VM takes only the arguments, a game runs in its own folder to find its Content. */
 export function taskCommand(task: StrictTask, folder: string, workspaceFolders: string[], root: string):
 	{ name: string; args: string[]; cwd: string } {
 	const file = path.resolve(folder, task.file);
-	const cwd = task.command === 'update' ? file : projectFolder(file, workspaceFolders);
+	const isRun = task.command === 'run';
+	const cwd = task.command === 'update' ? file : isRun && fs.existsSync(path.join(path.dirname(file), 'Content'))
+		? path.dirname(file) : projectFolder(file, workspaceFolders);
 	return {
 		name: task.command ? `${task.command} ${path.basename(file)}` : `Run ${path.basename(file, '.strict')}`,
 		args: [...(task.command ? [task.command] : []), strictPath(cwd, file),
-			...task.args?.length ? [rootArgument(cwd, root), ...task.args] : []], cwd
+			...task.args?.length ? [...(isRun ? [] : [rootArgument(cwd, root)]), ...task.args] : []], cwd
 	};
 }
 
@@ -58,6 +61,14 @@ export function nativeGame(file: string): { file: string; cwd: string } | undefi
 	const cwd = path.dirname(file);
 	if (process.platform !== 'win32' || !fs.existsSync(path.join(cwd, 'Content'))) { return; }
 	return { file: path.join(cwd, path.basename(file, '.strict') + '.exe'), cwd };
+}
+
+/** Platforms of the Release button, the own one first: `strict build <file> <option>` puts the files into Release/<label>. */
+export function releasePlatforms(platform = process.platform): Array<{ label: string; option: string }> {
+	const isMac = platform === 'darwin';
+	return [...(platform === 'win32' ? [{ label: 'Windows', option: 'windows' }] : []),
+		isMac ? { label: 'MacOS', option: 'macos' } : { label: 'Linux', option: 'linux' }, { label: 'Web', option: 'web' },
+		{ label: 'Android', option: 'android' }, ...(isMac ? [{ label: 'iOS', option: 'ios' }] : [])];
 }
 
 /** Platform and mode choices for `Strict: Build for Platform...`, matching `strict build` options. */

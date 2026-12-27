@@ -46,6 +46,18 @@
         "icon": "$(play-circle)"
       },
       {
+        "command": "strict-vscode-client.stop",
+        "title": "Stop Running Program",
+        "category": "Strict",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "strict-vscode-client.release",
+        "title": "Release for Platform...",
+        "category": "Strict",
+        "icon": "$(package)"
+      },
+      {
         "command": "strict-vscode-client.scrunch.focus",
         "title": "Show in Testing window",
         "category": "SCrunch",
