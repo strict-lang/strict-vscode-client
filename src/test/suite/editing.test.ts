@@ -146,6 +146,28 @@ suite('editing with the installed strict', function () {
 		await until('The end', () => playing() === undefined, playing);
 	});
 
+	test('a Play whose file opens late does not end the program of a newer Play', async () => {
+		const [late, newer] = ['Slow', 'Newer'].map((name) => write(`Overtaken/${name}.strict`, 'Run', '\tProcess.Wait(60)'));
+		const { openTextDocument } = vscode.workspace;
+		let opened = () => {};
+		const opening = new Promise<void>((resolve) => opened = resolve);
+		Object.assign(vscode.workspace, { openTextDocument: async (uri: vscode.Uri) => {
+			if (uri.fsPath === late.fsPath) { await opening; }
+			return openTextDocument(uri);
+		} });
+		try {
+			const first = play(late);
+			await play(newer);
+			assert.strictEqual(playing(), 'run Newer.strict');
+			opened();
+			await first;
+			assert.deepStrictEqual([playing(), vscode.tasks.taskExecutions.map((execution) => execution.task.name)], ['run Newer.strict', ['run Newer.strict']]);
+		} finally {
+			Object.assign(vscode.workspace, { openTextDocument });
+			await stop();
+		}
+	});
+
 	test('Play saves changed helper files, on a helper it asks which of several programs to start', async () => {
 		const settings = vscode.workspace.getConfiguration('files', { languageId: 'strict' });
 		await settings.update('autoSave', 'off', vscode.ConfigurationTarget.Workspace, true);
@@ -329,6 +351,50 @@ suite('editing with the installed strict', function () {
 				}
 			});
 	}
+
+	test('strict builds a game with a red test, it starts, the red test is told once and its mark leaves with the repair', async function () {
+		if (process.platform !== 'win32') {
+			this.skip();
+		}
+		const game = path.join(folder, 'Scoring');
+		const red = path.join(game, 'Score.strict');
+		const source = 'has number\nPoints Number\n\tScore(4).Points is 9\n\tnumber * 2\n';
+		fs.mkdirSync(path.join(game, 'Content'), { recursive: true });
+		fs.writeFileSync(red, source);
+		fs.writeFileSync(path.join(game, 'Scoring.strict'),
+			'Run\n\tFile("scored.txt").Append("points " + Score(4).Points)\n\tProcess.Wait(30)\n');
+		const { spawn } = childProcess;
+		let printed = '';
+		Object.assign(childProcess, { spawn: (file: string, args: string[], options: childProcess.SpawnOptions) => {
+			const child = spawn(file, args, options);
+			if (args[0] === 'build') { child.stdout?.on('data', (text) => printed += text); }
+			return child;
+		} });
+		const { showWarningMessage } = vscode.window;
+		const messages: string[] = [];
+		Object.assign(vscode.window, { showWarningMessage: async (message: string) => { messages.push(message); return undefined; } });
+		try {
+			await vscode.commands.executeCommand('strict-vscode-client.runNative', vscode.Uri.file(game));
+			await until('The start', () => fs.existsSync(path.join(game, 'scored.txt')), () => ({ files: fs.readdirSync(game), messages, printed,
+				environment: Object.entries(process.env).filter(([name]) => /^(CI|STRICT)/.test(name)) }));
+			await until('The message', () => messages.length > 0, failedTests);
+			await until('The mark', () => failedTests().length > 0, () => messages);
+			assert.deepStrictEqual(messages, ['Test failed in Score.strict:3: Score(4).Points is 9, got 8']);
+			assert.deepStrictEqual(failedTests().map((failed) => [path.basename(failed.file), failed.line, failed.message]),
+				[['Score.strict', 2, 'Expected 9, got 8']]);
+			assert.deepStrictEqual(problems(await vscode.workspace.openTextDocument(red)).filter((problem) => problem.includes('Points is 9')), []);
+			assert.strictEqual(vscode.tasks.taskExecutions.length, 1, 'the game goes on');
+			fs.writeFileSync(red, source.replace('is 9', 'is 8'));
+			await until('The repair', () => failedTests().length === 0, failedTests);
+			assert.strictEqual(messages.length, 1);
+		} finally {
+			Object.assign(vscode.window, { showWarningMessage });
+			Object.assign(childProcess, { spawn });
+			await stop();
+			await until('The end of the game', () => vscode.tasks.taskExecutions.length === 0, () => vscode.tasks.taskExecutions.length);
+			fs.rmSync(red, { force: true });
+		}
+	});
 
 	test('a file changed on disk keeps its unsaved text and is tested once that is discarded', async () => {
 		const settings = vscode.workspace.getConfiguration('files', { languageId: 'strict' });

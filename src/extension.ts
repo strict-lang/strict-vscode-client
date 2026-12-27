@@ -279,6 +279,7 @@ function programOf(execution: vscode.TaskExecution): NonNullable<typeof playing>
 /** Starts task as the program of Play once the one before is gone, undefined when a newer Play or Stop came first. */
 function play(task: StrictTask, turn: number, folder?: vscode.WorkspaceFolder): Promise<vscode.TaskExecution | undefined> {
 	const next = playTurn.then(async () => {
+		if (turn !== plays) { return undefined; }
 		await stopPlaying();
 		const execution = turn === plays ? await execute(task, folder) : undefined;
 		if (execution && !ended.has(execution)) {
@@ -342,6 +343,7 @@ async function runFile(uri: vscode.Uri | undefined, args: string[], command?: st
 	if (!isProgram) {
 		return execute(task, folder);
 	}
+	if (turn !== plays) { return; } // A newer Play or Stop came while the files were opened and saved, its program is not this one's.
 	played = task.file;
 	if (command) {
 		void stopPlaying();
