@@ -243,3 +243,22 @@ export function typeText(resolved: Resolved): string {
 	return !resolved.element ? resolved.type.name : resolved.type.name === 'List' && /^\w+$/.test(resolved.element) &&
 		!resolved.element.endsWith('s') ? `${resolved.element}s` : `${resolved.type.name}(${resolved.element})`;
 }
+
+export type FolderStats = Record<'types' | 'lines' | 'members' | 'constants' | 'methods' | 'tests' | 'expressions', number>;
+
+/** Counts of the types directly in folder: lines end at the last member or method of a type, expressions are the method lines
+ * after the tests. */
+export function folderStats(types: StrictType[], folder: string): FolderStats {
+	const own = types.filter((type) => normalizeFsPath(type.file).replace(/\/[^/]*$/, '') === normalizeFsPath(folder));
+	const sum = (count: (type: StrictType) => number) => own.reduce((total, type) => total + count(type), 0);
+	const methodLines = (part: 'tests' | 'implementation') => sum((type) =>
+		type.methods.reduce((total, method) => total + method[part].length, 0));
+	const constants = sum((type) => type.members.filter((member) => member.text.startsWith('constant ')).length);
+	return {
+		types: own.length,
+		lines: sum((type) => Math.max(0, ...type.methods.map((method) => method.endLine + 1),
+			...type.members.map((member) => member.line + (member.lines?.length ?? 1)))),
+		members: sum((type) => type.members.length) - constants, constants, methods: sum((type) => type.methods.length),
+		tests: methodLines('tests'), expressions: methodLines('implementation')
+	};
+}

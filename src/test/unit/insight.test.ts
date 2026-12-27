@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import {
-	calledMethods, constructors, expectedType, fits, fitsEntry, fitsType, inlayHints, memberTooltip, semanticTokens, typeText
+	calledMethods, constructors, expectedType, fits, fitsEntry, fitsType, folderStats, inlayHints, memberTooltip, semanticTokens, typeText
 } from '../../insightModel';
 import { membersOf, parseType, scopeAt, StrictType } from '../../strictIndex';
 import { list, types } from './strictIndex.test';
@@ -188,4 +188,7 @@ suite('insight', () => {
 		assert.deepStrictEqual(inlayHints(rawLines, raw, workspace).filter((hint) => hint.line === 1 || hint.line === 2), []);
 		assert.deepStrictEqual(semanticTokens(rawLines, raw, workspace).filter((token) => token.line === 1 || token.line === 2), []);
 	});
+	test('folderStats counts the types of a folder, not those of other folders', () =>
+		assert.deepStrictEqual(folderStats([shifts, iterator], 'C:\\code'), { types: 1, lines: 11, members: 2, constants: 1,
+			methods: 1, tests: 1, expressions: 6 }));
 });

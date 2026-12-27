@@ -397,6 +397,18 @@
             "settings": {
               "foreground": "#888888"
             }
+          },
+          {
+            "scope": "string.other.date.strict",
+            "settings": {
+              "foreground": "#888888"
+            }
+          },
+          {
+            "scope": "string.other.extension.strict",
+            "settings": {
+              "foreground": "#22A39F"
+            }
           }
         ]
       },

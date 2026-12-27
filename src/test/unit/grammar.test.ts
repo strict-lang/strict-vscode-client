@@ -99,6 +99,11 @@ suite('grammar', () => {
 			'5 constant.numeric']);
 	});
 
+	test('texts in a content constant are texts, a file extension and a date have their own colour', () =>
+		assert.deepStrictEqual(colours('constant scout = ImageContent("Arena Wars", ".png", "2026-11-23")'), [
+			'constant keyword.declaration', 'scout variable', '= keyword.operator', 'ImageContent entity.name.function',
+			'"Arena Wars" string', '".png" string.other.extension', '"2026-11-23" string.other.date']));
+
 	test('Orca gets the same grammar', () => {
 		const orca = path.join(folder, 'orca-plugin', 'syntaxes', 'grammar.tmLanguage.json');
 		const rules = (name: string) => JSON.parse(JSON.stringify(parseRawGrammar(fs.readFileSync(name, 'utf8'), name)));

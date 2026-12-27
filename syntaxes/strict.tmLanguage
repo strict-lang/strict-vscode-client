@@ -500,6 +500,18 @@
           </array>
         </dict>
         <dict>
+          <key>match</key>
+          <string>"\d{4}-\d{2}-\d{2}"</string>
+          <key>name</key>
+          <string>string.other.date.strict</string>
+        </dict>
+        <dict>
+          <key>match</key>
+          <string>"\.[A-Za-z0-9]+"</string>
+          <key>name</key>
+          <string>string.other.extension.strict</string>
+        </dict>
+        <dict>
           <key>begin</key>
           <string>"</string>
           <key>end</key>

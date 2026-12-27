@@ -332,6 +332,14 @@
           ]
         },
         {
+          "match": "\"\\d{4}-\\d{2}-\\d{2}\"",
+          "name": "string.other.date.strict"
+        },
+        {
+          "match": "\"\\.[A-Za-z0-9]+\"",
+          "name": "string.other.extension.strict"
+        },
+        {
           "begin": "\"",
           "end": "\"|(?=$)",
           "name": "string.strict",
