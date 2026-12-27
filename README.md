@@ -22,7 +22,7 @@ Use `run` snippet for a program, or write a method header followed by its tests 
 | Refresh copied packages | **Strict: Update Packages** |
 
 Right-click a file or game folder in Explorer to run or build it.
-Play starts the program at once on the Strict VM, without a build or debugger. On a helper file it looks for the game's entry point in its folder and the ones above, with several programs it asks which one.
+Play starts the program at once on the Strict VM, without a build or debugger. On a helper file it looks for the game's entry point in its folder and the ones above, with several programs it asks which one. After a pull of the Strict folder it offers once to build the new Strict before the start.
 Changed files are saved first, the program before is ended with everything it started. A red test of a changed file is marked and told in a short message, the program goes on. Click on `File.strict:line 4` of an error in the terminal to open that line.
 **Strict: Build and Run Native Executable** (also in the context menus) builds the program first and starts its executable. With a Strict that tests in the background it starts at once: a red test is marked in its file and told in a short message, the program goes on.
 Use **Strict: Select Strict Folder** to choose a compiler. The Strict output channel shows its path and version.

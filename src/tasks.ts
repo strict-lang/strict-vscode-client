@@ -21,7 +21,8 @@ export function runMethods(source: string): DiscoveredMethod[] {
 /** Name and `strict` arguments of a task with its file relative to folder, run in the project folder (cwd) of that file, an
  * update in the folder it refreshes (Strict copies packages into the cwd), arguments after the base types in root. A run on the
  * VM takes only the arguments and starts in the folder of its program, where a game finds its Content. Without Content and git
- * it starts in the project folder, elsewhere Strict does not find the types of the other folders. */
+ * it starts in the project folder, elsewhere Strict does not find the types of the other folders. A build of the project folder
+ * itself names no file, Strict chooses the program: in its own folder that is `strict build`, which replaces strict. */
 export function taskCommand(task: StrictTask, folder: string, workspaceFolders: string[], root: string):
 	{ name: string; args: string[]; cwd: string } {
 	const file = path.resolve(folder, task.file);
@@ -31,7 +32,7 @@ export function taskCommand(task: StrictTask, folder: string, workspaceFolders: 
 		fs.existsSync(path.join(project, '.git'))) ? path.dirname(file) : project;
 	return {
 		name: task.command ? `${task.command} ${path.basename(file)}` : `Run ${path.basename(file, '.strict')}`,
-		args: [...(task.command ? [task.command] : []), strictPath(cwd, file),
+		args: [...(task.command ? [task.command] : []), ...(task.command === 'build' && file === cwd ? [] : [strictPath(cwd, file)]),
 			...task.args?.length ? [...(isRun ? [] : [rootArgument(cwd, root)]), ...task.args] : []], cwd
 	};
 }

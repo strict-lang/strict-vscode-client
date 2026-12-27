@@ -72,6 +72,8 @@ There **Strict: Build and Run Native Executable** runs `strict build <file>`, st
 Tests, checks and traces of the editor run with `STRICT_LATER=0`, else each would repeat the red tests of the last build.
 
 Extension runs commands in file's git repository, else workspace folder, else file's folder. Paths use `/`.
+A pull does not replace strict.exe. Play and builds offer `strict build` in its folder once for each pull that brought newer compiler sources (`pulledStrict.ts`: the log of git against the build time of `strict version`), never with own edits or unpushed commits there.
+
 Play (`strict run`) starts in the program's own folder. Without git and `Content` it starts in the workspace folder, Strict finds the types of other folders only from there.
 You can reproduce checks directly: `strict test <file>`, `strict check <folder>`, `strict build <file>`.
 `strict test <file> -` reads edited source from stdin; coverage adds `lines`. Program arguments follow base-types root:

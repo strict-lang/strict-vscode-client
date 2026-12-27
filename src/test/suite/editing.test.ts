@@ -168,6 +168,75 @@ suite('editing with the installed strict', function () {
 		}
 	});
 
+	test('Play offers once after a pull of Strict to build it, then starts the program with the new one', async function () {
+		if (process.platform !== 'win32') {
+			this.skip();
+		}
+		const program = write('Pulling/Pulling.strict', 'Run', '\tProcess.Wait(60)');
+		const root = path.join(folder, '..', 'obj', 'Pulled');
+		const installed = findStrictRoot(undefined, [], path.resolve(__dirname, '../../..'))!;
+		fs.mkdirSync(path.join(root, 'Compiler'), { recursive: true });
+		for (const name of fs.readdirSync(installed).filter((file) => file.endsWith('.strict') || file === compilerFile)) {
+			fs.copyFileSync(path.join(installed, name), path.join(root, name));
+		}
+		fs.writeFileSync(path.join(root, '.gitignore'), 'obj/\n*.exe\n');
+		fs.writeFileSync(path.join(root, 'Compiler', 'Strict.strict'), 'Run\n');
+		let seconds = 1900000000;
+		const git = (...args: string[]) => childProcess.execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', ...args],
+			{ cwd: root, windowsHide: true, env: { ...process.env, GIT_COMMITTER_DATE: `${seconds += 100} +0000` } });
+		const pull = () => {
+			git('commit', '-q', '--allow-empty', '-m', 'next');
+			git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+			git('reset', '-q', '--hard', 'HEAD~1');
+			git('merge', '-q', 'origin/main');
+		};
+		git('init', '-q');
+		git('add', '.');
+		git('commit', '-q', '-m', 'first');
+		pull();
+		const { showErrorMessage } = vscode.window;
+		const { executeTask } = vscode.tasks;
+		const messages: string[] = [];
+		const built: Array<{ cwd?: string; args: string[] }> = [];
+		let answer: string | undefined = 'Build Strict and start';
+		let code = 0;
+		Object.assign(vscode.window, { showErrorMessage: async (message: string) => { messages.push(message); return answer; } });
+		Object.assign(vscode.tasks, { executeTask: (task: vscode.Task) => {
+			if (task.name === 'build Pulled') {
+				const { args, options } = task.execution as vscode.ProcessExecution;
+				built.push({ cwd: options?.cwd, args });
+				task.execution = new vscode.ProcessExecution('cmd.exe', ['/c', `exit ${code}`]);
+			}
+			return executeTask(task);
+		} });
+		const settings = vscode.workspace.getConfiguration('strict');
+		await settings.update('root', root, vscode.ConfigurationTarget.Workspace);
+		try {
+			await play(program);
+			assert.deepStrictEqual([messages, built.map(({ args }) => args), playing()],
+				[[`${compilerFile} is older than the pulled Strict.`], [['build']], 'run Pulling.strict']);
+			assert.strictEqual(path.relative(root, built[0].cwd!), '');
+			await play(program);
+			assert.deepStrictEqual([messages.length, built.length, playing()], [1, 1, 'run Pulling.strict'], 'once for each pull');
+			await stop();
+			pull();
+			answer = undefined;
+			await play(program);
+			assert.deepStrictEqual([messages.length, built.length, playing()], [2, 1, 'run Pulling.strict'], 'closed, it starts with the old one');
+			await stop();
+			pull();
+			[answer, code] = ['Build Strict and start', 3];
+			await play(program);
+			assert.deepStrictEqual([messages.length, built.length, playing()], [4, 2, undefined], 'a failed build starts nothing');
+			assert.match(messages[3], /^Not started, the pulled Strict could not be built/);
+		} finally {
+			Object.assign(vscode.window, { showErrorMessage });
+			Object.assign(vscode.tasks, { executeTask });
+			await settings.update('root', undefined, vscode.ConfigurationTarget.Workspace);
+			await stop();
+		}
+	});
+
 	test('Play saves changed helper files, on a helper it asks which of several programs to start', async () => {
 		const settings = vscode.workspace.getConfiguration('files', { languageId: 'strict' });
 		await settings.update('autoSave', 'off', vscode.ConfigurationTarget.Workspace, true);

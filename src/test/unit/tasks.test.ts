@@ -70,6 +70,8 @@ suite('tasks', () => {
 		const work = path.join(tempRoot, 'Work');
 		assert.deepStrictEqual(taskCommand({ type: 'strict', command: 'build', file: 'Hello.strict' }, work, [work], root),
 			{ name: 'build Hello.strict', args: ['build', 'Hello.strict'], cwd: work });
+		assert.deepStrictEqual(taskCommand({ type: 'strict', command: 'build', file: repository }, work, [work], root),
+			{ name: `build ${path.basename(repository)}`, args: ['build'], cwd: repository });
 	});
 
 	test('run starts on the VM with its arguments in the folder of its program', () => {

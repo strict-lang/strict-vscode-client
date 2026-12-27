@@ -21,6 +21,7 @@ import {
 } from './paths';
 import { cachedInputs, failedInputs, isStrictBinaryPath, SlowValues, strictBinaryPath, usesSource } from './scrunchCache';
 import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDiscover';
+import { pullWithoutBuild } from './pulledStrict';
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
 import { atMostEvery, inSlices, manyAtOnce } from './slices';
 import { rememberClient, stopOwnServers } from './strictServers';
@@ -57,6 +58,10 @@ const stopMs = 5000;
 let holdTests: undefined | (() => () => void);
 /** Shows the red tests of the last build in a project folder once strict ran them. */
 let showLastTests: undefined | ((project: string) => Promise<void>);
+/** The pull told for each Strict folder, kept for all windows. */
+let toldPulls: vscode.Memento;
+/** The running build of a pulled Strict, programs started meanwhile wait for it. */
+let strictBuild: Promise<boolean> | undefined;
 /** Programs started right after their build, its tests are shown already. */
 const justBuilt = new Set<string>();
 
@@ -69,6 +74,7 @@ export function activate(context: vscode.ExtensionContext):
 	const decorations = new DecorationController(context.extensionPath);
 	registerDecorationLifecycle(context, decorations);
 	const language = new StrictLanguage(strictRoot, projectOf);
+	toldPulls = context.globalState;
 	const tester = new NativeTester(() => scrunch, context.workspaceState, () => language.reload());
 	const scrunch = registerScrunch(decorations, tester, context.workspaceState);
 	holdTests = () => tester.hold();
@@ -325,7 +331,7 @@ async function runFile(uri: vscode.Uri | undefined, args: string[], command?: st
 	if (files.length > 1 && !selected) { return; }
 	const file = selected?.file ?? files[0];
 	const isProgram = !command || command === 'run';
-	const turn = isProgram ? ++plays : 0;
+	let turn = isProgram ? ++plays : 0;
 	const document = file ? await vscode.workspace.openTextDocument(vscode.Uri.file(file)) : undefined;
 	if (!document || document.languageId !== 'strict') {
 		void vscode.window.showErrorMessage('Open a .strict file to run.');
@@ -340,6 +346,12 @@ async function runFile(uri: vscode.Uri | undefined, args: string[], command?: st
 	}
 	const task = { type: 'strict', file: document.uri.fsPath, args, ...(command ? { command } : {}) };
 	const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+	if (!await buildPulledStrict(async () => {
+		if (isProgram) {
+			turn = ++plays;
+			await stopPlaying();
+		}
+	})) { return; }
 	if (!isProgram) {
 		return execute(task, folder);
 	}
@@ -363,6 +375,33 @@ async function runFile(uri: vscode.Uri | undefined, args: string[], command?: st
 		justBuilt.add(task.file);
 	}
 	return play(task, turn, folder);
+}
+
+/** Offers once for each pull to build the strict in use when it is older than the pulled sources of its folder, onBuild runs
+ * before that build. False when it failed, else the program can start, with the strict that is there when nobody wants it. */
+async function buildPulledStrict(onBuild: () => Promise<void>): Promise<boolean> {
+	const root = strictRoot();
+	if (strictBuild || !root) {
+		return strictBuild ?? true;
+	}
+	const told = `strict.pull:${normalizeFsPath(root)}`;
+	const pull = await pullWithoutBuild(root);
+	if (!pull || strictBuild || toldPulls.get(told) === pull) {
+		return strictBuild ?? true;
+	}
+	void toldPulls.update(told, pull);
+	const build = 'Build Strict and start';
+	// An error message with buttons stays until it is answered, the others hide after some seconds.
+	if (await vscode.window.showErrorMessage(`${compilerFile} is older than the pulled Strict.`, build, 'Start anyway') !== build) {
+		return true;
+	}
+	strictBuild ??= onBuild().then(() => exitCode(() => execute({ type: 'strict', command: 'build', file: root })))
+		.then((code) => code === 0).finally(() => strictBuild = undefined);
+	const isBuilt = await strictBuild;
+	if (!isBuilt) {
+		void vscode.window.showErrorMessage('Not started, the pulled Strict could not be built, see the terminal.');
+	}
+	return isBuilt;
 }
 
 /** Runs a task to its end, undefined when its process did not start. */
@@ -392,7 +431,8 @@ function afterTask(task: vscode.Task, code: number | undefined): void {
 		return;
 	}
 	const { source, cwd } = strictCommand(definition, root, task.scope);
-	if (definition.command ? code === 0 && testsLater(definition) : !justBuilt.delete(source)) {
+	// strict build in the Strict folder runs no tests.
+	if (definition.command ? code === 0 && testsLater(definition) && normalizeFsPath(source) !== normalizeFsPath(root) : !justBuilt.delete(source)) {
 		void showLastTests?.(cwd);
 	}
 }
