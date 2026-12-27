@@ -21,6 +21,7 @@ Use `run` snippet for a program, or write a method header followed by its tests 
 
 Right-click a file or game folder in Explorer to run or build it.
 F5 starts the program without a debugger. On a helper file it looks for the game's entry point.
+With a Strict that builds first and tests in the background the program starts at once. A red test is marked in its file and told in a short message, the program goes on.
 Use **Strict: Select Strict Folder** to choose a compiler. The Strict output channel shows its path and version.
 
 ## Editing

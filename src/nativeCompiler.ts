@@ -32,6 +32,9 @@ const phaseLine = /^(?:\d+(?:\.\d+)?s: |  \[build\] .+: \d+(?:\.\d+)? s$|(?:Tota
 const lineCount = /^Line (.+?\.strict):(\d+) executed (\d+) times in (\d+(?:\.\d+)?) ms \(self (-?\d+(?:\.\d+)?) ms\)$/;
 const valueLine = /^Value (.+?\.strict):line (\d+) hit (\d+) times(?:(, each: (.*))|: (.+?) = (.*))?$/;
 const testLine = /^Test (passed|failed|too slow): (.*) in (\S+?)(?: at .+?:line (\d+))?(?: took \d+ ms on the VM, .*)?(?: \(stopped, .*)?$/;
+/** `Test failed: Score(4).Points is 9 in Points at Engine/Score.strict:line 3 (0.1 ms)` */
+const failedTestLine = /^Test failed: (.*) in \S+ at (.+?\.strict):line (\d+)/;
+const untestedLine = 'Not tested yet: ';
 const notJudgedLine = /^Tests not judged: /;
 const stackLine = /^\s+(at .+ in .+:line \d+|\.\.\. \(skipped \d+ lines\))$/;
 const issuePattern = /^(.+?\.strict):line (\d+): (\w+): (.*)$/;
@@ -61,9 +64,63 @@ export function memoryNow(): { free: number; total: number } {
 	return { free: os.freemem(), total: os.totalmem() };
 }
 
+/** For strict commands that answer only for themselves: else each one repeats the red tests of the last build of its folder first,
+ * also those of a file that is green by now, and a build does not wait for its tests. */
+export const withoutLastTests = { STRICT_LATER: '0' };
+
 /** Runs root/strict in options.cwd, the project folder of the file it gets (see projectFolder), else in root. */
 export function runStrict(root: string, args: string[], options: RunOptions = {}): Promise<StrictRun> {
-	return runProcess(path.join(root, compilerFile), args, options.cwd ?? root, options);
+	return runProcess(path.join(root, compilerFile), args, options.cwd ?? root, { ...options, env: { ...withoutLastTests, ...options.env } });
+}
+
+const helps = new Map<string, Promise<string>>();
+
+/** Whether the strict in root has command, a line of `strict help` starts with it. Asked once for each strict. */
+export async function hasCommand(root: string, command: string): Promise<boolean> {
+	const compiler = path.join(root, compilerFile);
+	const key = `${compiler}:${fs.statSync(compiler, { throwIfNoEntry: false })?.mtimeMs}`;
+	let help = helps.get(key);
+	if (!help) {
+		helps.clear();
+		help = runStrict(root, ['help']).then((run) => {
+			if (run.exitCode !== 0) { helps.delete(key); }
+			return run.exitCode === 0 ? run.output : '';
+		});
+		helps.set(key, help);
+	}
+	return (await help).split(/\r?\n/).some((line) => line === command || line.startsWith(`${command} `));
+}
+
+/** Whether `strict build` builds first and leaves its tests to the background, an older strict takes --last for a method name. */
+export function hasLastTests(root: string): Promise<boolean> {
+	return hasCommand(root, 'strict test --last');
+}
+
+/** Waits for the tests the last build in project left to the background, exit code 0 when none is red. */
+export async function runLastTests(root: string, project: string, signal: AbortSignal): Promise<StrictRun> {
+	const run = () => runStrict(root, ['test', '--last'], { cwd: project, signal, timeoutMs: 0, env: { STRICT_LATER: '' } });
+	const first = await run();
+	// It starts with what was red before these tests, only the next answer is without files that became green.
+	return first.exitCode === 0 || signal.aborted ? first : run();
+}
+
+/** Red tests and errors `strict test --last` printed in project with their zero based lines, and the files it did not test yet. */
+export function lastFailures(output: string, project: string):
+	{ failures: Array<{ file: string; line: number; message: string }>; untested: string[] } {
+	const lines = output.split(/\r?\n/);
+	return {
+		failures: lines.flatMap((line, index) => {
+			const test = failedTestLine.exec(line);
+			if (test) {
+				const actual = /^ {2}got: (.*)$/.exec(lines[index + 1] ?? '')?.[1];
+				return [{ file: path.resolve(project, test[2]), line: Number(test[3]) - 1,
+					message: test[1] + (actual === undefined ? '' : `, got ${actual}`) }];
+			}
+			const location = line.startsWith('Test ') ? undefined : crashLocation(line, project);
+			return location ? [{ ...location, message: withoutLocation(line) }] : [];
+		}),
+		untested: lines.filter((line) => line.startsWith(untestedLine)).map((line) => path.resolve(project, line.slice(untestedLine.length)))
+	};
 }
 
 /** Traces the values of file for up to 20 s without a strict server: it is as fast, stopping it really stops it, and strict

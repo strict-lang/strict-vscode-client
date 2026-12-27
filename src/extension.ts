@@ -12,9 +12,9 @@ import { CompilerWatch } from './compilerWatch';
 import { StrictLanguage } from './language';
 import { refreshStatusCommand, registerLanguageStatus } from './languageStatus';
 import {
-	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, isOnDemand, lineCounts, lineValues, LineValue,
-	memoryNow, movedLine, nextProblem, Problem, runCheck, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
-	withoutLocation
+	affectedFiles, checkIssues, crashLocation, crashText, dependents, errorRule, focusedQueue, hasLastTests, isOnDemand, lastFailures, lineCounts, lineValues, LineValue,
+	memoryNow, movedLine, nextProblem, Problem, runCheck, runLastTests, runStrict, runValues, StrictRun, startProcess, stopProcess, stopProcesses, testProcesses, testResults,
+	withoutLastTests, withoutLocation
 } from './nativeCompiler';
 import {
 	compilerFile, findStrictRoot, normalizeFsPath, projectFolder, resolveIn, rootArgument, strictNotFound, strictPath, strictRoots
@@ -24,7 +24,7 @@ import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDisc
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
 import { atMostEvery, inSlices, manyAtOnce } from './slices';
 import { rememberClient, stopOwnServers } from './strictServers';
-import { buildPlatforms, detectedTasks, nativeGame, runTargets, StrictTask, taskCommand } from './tasks';
+import { buildPlatforms, detectedTasks, nativeGame, runMethods, runTargets, StrictTask, taskCommand, testsLater } from './tasks';
 
 const notFound = `${strictNotFound} (restart VS Code after changing PATH), or set strict.root`;
 let output: vscode.OutputChannel;
@@ -35,6 +35,10 @@ const taskEnds = new Map<vscode.TaskExecution, () => void>();
 const taskStartMs = 5000;
 /** Pauses SCrunch until the returned function is called. */
 let holdTests: undefined | (() => () => void);
+/** Shows the red tests of the last build in a project folder once strict ran them. */
+let showLastTests: undefined | ((project: string) => Promise<void>);
+/** Programs started right after their build, its tests are shown already. */
+const justBuilt = new Set<string>();
 
 /** Returns the failed tests shown in the editor and Testing view, whether tests wait for a build and when the language features
  * work, for the tests running in VS Code. */
@@ -48,6 +52,7 @@ export function activate(context: vscode.ExtensionContext):
 	const tester = new NativeTester(() => scrunch, context.workspaceState, () => language.reload());
 	const scrunch = registerScrunch(decorations, tester, context.workspaceState);
 	holdTests = () => tester.hold();
+	showLastTests = (project) => tester.showLastTests(project);
 	if (!strictRoot()) {
 		output.appendLine(notFound);
 		void vscode.window.showWarningMessage(notFound);
@@ -61,8 +66,8 @@ export function activate(context: vscode.ExtensionContext):
 		}),
 		vscode.tasks.registerTaskProvider('strict', {
 			provideTasks: async () => strictRoot() ? (await Promise.all((vscode.workspace.workspaceFolders ?? []).map(async (folder) =>
-				(await detectedTasks(folder.uri.fsPath, vscode.window.activeTextEditor?.document.fileName)).flatMap((definition) =>
-					runTask(definition, folder) ?? [])))).flat() : [],
+				Promise.all((await detectedTasks(folder.uri.fsPath, vscode.window.activeTextEditor?.document.fileName)).map((definition) =>
+					runTask(definition, folder)))))).flat().filter((task) => task !== undefined) : [],
 			resolveTask: (task) => runTask(task.definition, task.scope)
 		}),
 		vscode.commands.registerCommand('strict-vscode-client.runFile', (uri?: vscode.Uri) => runFile(uri, [])),
@@ -93,6 +98,7 @@ export function activate(context: vscode.ExtensionContext):
 		vscode.tasks.onDidEndTaskProcess((event) => {
 			taskEnds.get(event.execution)?.();
 			taskEnds.delete(event.execution);
+			afterTask(event.execution.task, event.exitCode);
 		}),
 		vscode.tasks.onDidEndTask((event) => {
 			builds.get(event.execution)?.();
@@ -175,8 +181,49 @@ async function runFile(uri: vscode.Uri | undefined, args: string[], command?: st
 	if (document.isDirty && !(await document.save())) {
 		return;
 	}
-	await execute({ type: 'strict', file: document.uri.fsPath, args, ...(command ? { command } : {}) },
-		vscode.workspace.getWorkspaceFolder(document.uri));
+	const task = { type: 'strict', file: document.uri.fsPath, args, ...(command ? { command } : {}) };
+	const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+	const root = strictRoot();
+	if (!command && root && vscode.workspace.workspaceFolders?.length && !nativeGame(task.file) &&
+		runMethods(document.getText()).length > 0 && await hasLastTests(root)) {
+		if (await exitCode({ type: 'strict', command: 'build', file: task.file }, folder) !== 0) {
+			return;
+		}
+		justBuilt.add(task.file);
+	}
+	await execute(task, folder);
+}
+
+/** Runs a task to its end, undefined when its process did not start. */
+async function exitCode(definition: StrictTask, scope?: vscode.WorkspaceFolder): Promise<number | undefined> {
+	const codes = new Map<vscode.TaskExecution, number | undefined>();
+	let ended = () => {};
+	const listeners = [
+		vscode.tasks.onDidEndTaskProcess((event) => { codes.set(event.execution, event.exitCode); ended(); }),
+		vscode.tasks.onDidEndTask(({ execution }) => { codes.set(execution, codes.get(execution)); ended(); })
+	];
+	try {
+		const execution = await execute(definition, scope);
+		while (execution && !codes.has(execution)) {
+			await new Promise<void>((resolve) => ended = resolve);
+		}
+		return execution && codes.get(execution);
+	} finally {
+		listeners.forEach((listener) => listener.dispose());
+	}
+}
+
+/** Shows the red tests a build left to the background: beside the program it is for, else after a program that built itself. */
+function afterTask(task: vscode.Task, code: number | undefined): void {
+	const definition = task.definition as StrictTask;
+	const root = strictRoot();
+	if (!root || definition.type !== 'strict') {
+		return;
+	}
+	const { source, cwd } = strictCommand(definition, root, task.scope);
+	if (definition.command ? code === 0 && testsLater(definition) : !justBuilt.delete(source)) {
+		void showLastTests?.(cwd);
+	}
 }
 
 /** `strict update` on the folder (else the workspace folder of the current file or the first one). */
@@ -189,33 +236,40 @@ async function updatePackages(uri?: vscode.Uri): Promise<void> {
 	}
 }
 
-async function execute(definition: StrictTask, scope?: vscode.WorkspaceFolder): Promise<void> {
-	const task = runTask(definition, scope);
-	if (task) {
-		await vscode.tasks.executeTask(task);
-	}
+async function execute(definition: StrictTask, scope?: vscode.WorkspaceFolder): Promise<vscode.TaskExecution | undefined> {
+	const task = await runTask(definition, scope);
+	return task && vscode.tasks.executeTask(task);
+}
+
+/** Name, arguments and folder of a task (see taskCommand), its file and the folder it is relative to. */
+function strictCommand(definition: StrictTask, root: string, scope?: vscode.WorkspaceFolder | vscode.TaskScope) {
+	const folder = typeof scope === 'object' ? scope.uri.fsPath : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+	return { ...taskCommand(definition, folder ?? root, rootSearch()[1], root), folder,
+		source: path.resolve(folder ?? root, definition.file) };
 }
 
 /** `strict` task, also usable in tasks.json: { "type": "strict", "file": "Examples/FizzBuzz.strict", "args": [] }, with
  * "command": "test", "check", "build" or "update" strict runs that on the file or folder instead of its Run method. Problems
- * ($strict) only when strict runs in the workspace folder they are read relative to, terminal links in any folder of the window. */
-function runTask(definition: vscode.TaskDefinition, scope?: vscode.WorkspaceFolder | vscode.TaskScope): vscode.Task | undefined {
+ * ($strict) only when strict runs in the workspace folder they are read relative to, terminal links in any folder of the window.
+ * Failed tests are no problems of a build or program that leaves them to the background, showLastTests marks these. */
+async function runTask(definition: vscode.TaskDefinition, scope?: vscode.WorkspaceFolder | vscode.TaskScope): Promise<vscode.Task | undefined> {
 	const root = strictRoot();
 	if (!root) {
 		void vscode.window.showErrorMessage(notFound);
 		return undefined;
 	}
-	const folder = typeof scope === 'object' ? scope.uri.fsPath : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-	const { name, args, cwd } = taskCommand(definition as StrictTask, folder ?? root, rootSearch()[1], root);
+	const { name, args, cwd, folder, source } = strictCommand(definition as StrictTask, root, scope);
 	const strict = path.join(root, compilerFile);
-	const source = path.resolve(folder ?? root, definition.file as string);
+	const isLater = !definition.command || testsLater(definition as StrictTask);
+	const matcher = !isLater || !await hasLastTests(root) ? '$strict' : definition.command ? '$strict-build' : '$strict-run';
+	const env = { ...androidEnvironment(), ...(isLater ? {} : withoutLastTests) };
 	const game = !definition.command ? nativeGame(source) : undefined;
 	const execution = game ? new vscode.CustomExecution(async () => processTerminal(strict,
 		['build', strictPath(cwd, source)], cwd, { ...game, args: definition.args as string[] ?? [] }))
-		: vscode.workspace.workspaceFolders?.length ? new vscode.ProcessExecution(strict, args, { cwd, env: androidEnvironment() })
-			: new vscode.CustomExecution(async () => processTerminal(strict, args, cwd, undefined, androidEnvironment()));
+		: vscode.workspace.workspaceFolders?.length ? new vscode.ProcessExecution(strict, args, { cwd, env })
+			: new vscode.CustomExecution(async () => processTerminal(strict, args, cwd, undefined, env));
 	const task = new vscode.Task(definition, scope ?? vscode.TaskScope.Workspace, name, 'strict', execution,
-		folder && normalizeFsPath(folder) === normalizeFsPath(cwd) ? '$strict' : []);
+		folder && normalizeFsPath(folder) === normalizeFsPath(cwd) ? matcher : []);
 	task.group = definition.command === 'test' ? vscode.TaskGroup.Test
 		: definition.command === 'build' ? vscode.TaskGroup.Build : undefined;
 	return task;
@@ -232,7 +286,7 @@ function androidEnvironment(): Record<string, string> {
 
 // Folderless windows need a pseudoterminal. Only Ctrl+C input is supported; file links are unresolved.
 /** Terminal showing what file prints when run with args in cwd, it closes with the exit code, closing it stops file. A program
- * to run next makes file its build, tests wait until that ended. */
+ * to run next makes file its build, tests wait until that ended, those the build left to the background run beside the program. */
 function processTerminal(file: string, args: string[], cwd: string,
 	next?: { file: string; args: string[]; cwd: string }, env?: Record<string, string>): vscode.Pseudoterminal {
 	const write = new vscode.EventEmitter<string>();
@@ -251,6 +305,7 @@ function processTerminal(file: string, args: string[], cwd: string,
 			release?.();
 			if (!stopped && code === 0 && follow) {
 				launch(follow.file, follow.args, follow.cwd);
+				void showLastTests?.(cwd);
 			} else {
 				close.fire(code ?? 1);
 			}
@@ -289,6 +344,8 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 	/** The running value trace of each file, its next test ends it. */
 	private readonly traces = new Map<string, AbortController>();
 	private readonly slowValues = new SlowValues();
+	/** Waits for the tests of the last build in each project folder, the next build ends it. */
+	private readonly lastTests = new Map<string, AbortController>();
 	private running = 0;
 	/** The folder `strict check` runs for, one at a time beside the tests. */
 	private checking: string | undefined;
@@ -327,6 +384,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		clearTimeout(this.memoryTimer);
 		this.aborts.forEach((abort) => abort.abort());
 		this.traces.forEach((trace) => trace.abort());
+		this.lastTests.forEach((last) => last.abort());
 		if (this.saveTimer) { clearTimeout(this.saveTimer); void this.memento.update('strict.testResults', this.cache); }
 		this.checks.dispose();
 		this.crashes.dispose();
@@ -544,6 +602,7 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 		const interrupted = [...this.aborts.keys()];
 		this.holds++;
 		this.aborts.forEach((abort) => abort.abort());
+		this.lastTests.forEach((last) => last.abort());
 		let released = false;
 		return () => {
 			if (released) { return; }
@@ -552,6 +611,39 @@ class NativeTester implements ScrunchTester, vscode.Disposable {
 			this.enqueue(interrupted);
 			this.showValues();
 		};
+	}
+
+	/** Waits for the tests the last build in project left to the background and tells about red ones. Testing their files marks
+	 * them like every failed test until they are green. */
+	public async showLastTests(project: string): Promise<void> {
+		const root = strictRoot();
+		this.lastTests.get(project)?.abort();
+		const abort = new AbortController();
+		this.lastTests.set(project, abort);
+		if (!root || !await hasLastTests(root) || abort.signal.aborted) {
+			return;
+		}
+		const version = compiler.version;
+		const run = await runLastTests(root, project, abort.signal);
+		if (abort.signal.aborted || this.isInterrupted(run, version) || run.exitCode === 0) {
+			return;
+		}
+		const { failures, untested } = lastFailures(run.output, project);
+		const known = new Map([...this.files].map((file) => [normalizeFsPath(file), file]));
+		const red = [...new Set([...failures.map((failure) => failure.file), ...untested.filter((file) => !this.isOnDemand(file))].
+			map((file) => known.get(normalizeFsPath(file)) ?? file))];
+		void this.retest(red.filter((file) => this.outcomes.get(file) !== false));
+		if (failures.length === 0) {
+			output.appendLine(`Tests of the last build in ${project}:\n${run.output}`);
+			return;
+		}
+		const [first] = failures;
+		const show = 'Show';
+		const text = `${path.basename(first.file)}:${first.line + 1}: ${first.message}`;
+		if (await vscode.window.showWarningMessage(failures.length === 1 ? `Test failed in ${text}` :
+			`${failures.length} tests failed, first ${text}`, show) === show) {
+			await vscode.window.showTextDocument(vscode.Uri.file(first.file), { selection: new vscode.Range(first.line, 0, first.line, 0) });
+		}
 	}
 
 	public isHeld(): boolean {

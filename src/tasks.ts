@@ -26,6 +26,11 @@ export function taskCommand(task: StrictTask, folder: string, workspaceFolders: 
 	};
 }
 
+/** Whether strict leaves the tests of this build to the background, the ones for a platform test first. */
+export function testsLater(task: StrictTask): boolean {
+	return task.command === 'build' && (task.args ?? []).every((arg) => arg === 'fast');
+}
+
 /** Test and check the folder, build the current file and run every program that needs no arguments. */
 export async function detectedTasks(folder: string, current?: string): Promise<StrictTask[]> {
 	const relative = current?.endsWith('.strict') ? path.relative(folder, current) : '..';

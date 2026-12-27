@@ -102,6 +102,112 @@ suite('editing with the installed strict', function () {
 		assert.ok(!isHeld(), 'tests run again while the game runs');
 	});
 
+	/** Runs body with a copy of the installed strict whose help knows `strict test --last` or not, last answers that command. */
+	const withLastTests = async (knows: boolean, last: () => { text: string; code: number }, body: (asked: string[],
+		messages: string[], games: childProcess.ChildProcess[]) => Promise<void>) => {
+		const root = path.join(folder, '..', 'obj', knows ? 'Later' : 'Earlier');
+		const installed = findStrictRoot(undefined, [], path.resolve(__dirname, '../../..'))!;
+		fs.mkdirSync(root, { recursive: true });
+		for (const name of fs.readdirSync(installed).filter((file) => file.endsWith('.strict') || file === compilerFile)) {
+			fs.copyFileSync(path.join(installed, name), path.join(root, name));
+		}
+		const warm = path.join(folder, 'Warm.strict');
+		fs.writeFileSync(warm, 'Run\n\tFile("warm.txt").Append("ran")\n');
+		// The first program of a new compiler folder translates the base types, that is not what these tests time.
+		await new Promise<void>((resolve, reject) => childProcess.execFile(path.join(root, compilerFile), ['build', 'Editing/Warm.strict'],
+			{ cwd: path.dirname(folder), windowsHide: true }, (error) => error ? reject(error) : resolve()));
+		const { spawn } = childProcess;
+		const { showWarningMessage } = vscode.window;
+		const asked: string[] = [];
+		const messages: string[] = [];
+		const games: childProcess.ChildProcess[] = [];
+		const answer = (text: string, code: number, options: childProcess.SpawnOptions) => spawn(process.execPath,
+			['-e', `console.log(${JSON.stringify(text)}); process.exitCode = ${code}`],
+			{ ...options, env: { ...options.env, ELECTRON_RUN_AS_NODE: '1' } });
+		Object.assign(childProcess, { spawn: (file: string, args: string[], options: childProcess.SpawnOptions) => {
+			if (!/strict(\.exe)?$/.test(file)) {
+				const child = spawn(file, args, options);
+				if (file.endsWith('Lasting.exe')) { games.push(child); }
+				return child;
+			}
+			if (args[0] === 'help') {
+				return answer(knows ? 'strict test --last    show the red ones' : 'strict test <file>', 0, options);
+			}
+			if (args[1] === '--last') {
+				asked.push(String(options.cwd));
+				return answer(last().text, last().code, options);
+			}
+			return spawn(file, args, options);
+		} });
+		Object.assign(vscode.window, { showWarningMessage: async (message: string) => { messages.push(message); return undefined; } });
+		const settings = vscode.workspace.getConfiguration('strict');
+		await settings.update('root', root, vscode.ConfigurationTarget.Workspace);
+		try {
+			await body(asked, messages, games);
+		} finally {
+			Object.assign(childProcess, { spawn });
+			Object.assign(vscode.window, { showWarningMessage });
+			await settings.update('root', undefined, vscode.ConfigurationTarget.Workspace);
+		}
+	};
+
+	test('a red test of the last build is marked and told while the game goes on, the mark leaves with the repair', async function () {
+		if (process.platform !== 'win32') {
+			this.skip();
+		}
+		const game = path.join(folder, 'Lasting');
+		const red = path.join(folder, 'Lasted.strict');
+		fs.mkdirSync(path.join(game, 'Content'), { recursive: true });
+		fs.writeFileSync(path.join(game, 'Lasting.strict'), 'Run\n\tProcess.Wait(30)\n');
+		const source = 'has number\nPoints Number\n\tLasted(4).Points is 8\n\tnumber * 2\n';
+		fs.writeFileSync(red, source);
+		await until('The first test', () => fs.existsSync(strictBinaryPath(red)), () => fs.readdirSync(folder));
+		await withLastTests(true, () => ({ code: 1, text:
+			'Test failed: Lasted(4).Points is 9 in Points at Editing/Lasted.strict:line 3 (0.1 ms)\n  got: 8\n1 tests failed in ./Editing/Lasted.strict'
+		}), async (asked, messages, games) => {
+			await vscode.commands.executeCommand('strict-vscode-client.runFile', vscode.Uri.file(game));
+			await until('The build', isHeld, () => fs.readdirSync(game));
+			fs.writeFileSync(red, source.replace('is 8', 'is 9'));
+			await until('The start', () => games.length === 1, () => fs.readdirSync(game));
+			await until('The message', () => messages.length > 0, () => asked);
+			await until('The mark', () => failedTests().length > 0, failedTests);
+			assert.deepStrictEqual(messages, ['Test failed in Lasted.strict:3: Lasted(4).Points is 9, got 8']);
+			assert.deepStrictEqual(failedTests().map((failed) => [path.basename(failed.file), failed.line, failed.message]),
+				[['Lasted.strict', 2, 'Expected 9, got 8']]);
+			assert.deepStrictEqual([games[0].exitCode, isHeld(), asked.length], [null, false, 2], 'the game runs, no other question');
+			assert.strictEqual(path.resolve(asked[0]).toLowerCase(), path.dirname(folder).toLowerCase());
+			fs.writeFileSync(red, source);
+			await until('The repair', () => failedTests().length === 0, failedTests);
+			assert.strictEqual(games[0].exitCode, null);
+			vscode.tasks.taskExecutions.forEach((execution) => execution.terminate());
+			await until('The end of the game', () => games[0].exitCode !== null || games[0].signalCode !== null, () => games[0].pid);
+		});
+	});
+
+	for (const knows of [true, false]) {
+		test(`F5 on a program ${knows ? 'builds, starts it and asks for its tests' : 'with an older strict never asks for tests of the last build'}`,
+			async () => {
+				const name = knows ? 'LaterRun' : 'EarlierRun';
+				fs.writeFileSync(path.join(folder, `${name}.strict`), `Run\n\tFile("${name}.txt").Append("ran")\n`);
+				const ended: string[] = [];
+				const listener = vscode.tasks.onDidEndTaskProcess((event) => ended.push(`${event.execution.task.name} ${event.exitCode}`));
+				await open(`${name}.strict`);
+				try {
+					await withLastTests(knows, () => ({ code: 0, text: 'All tests of the last build passed' }), async (asked, messages) => {
+						await vscode.commands.executeCommand('strict-vscode-client.runFile');
+						await until('The run', () => ended.includes(`Run ${name} 0`), () => ({ ended, asked, messages,
+							running: vscode.tasks.taskExecutions.map((execution) => execution.task.name) }));
+						await new Promise((resolve) => setTimeout(resolve, 500));
+						assert.ok(fs.existsSync(path.join(path.dirname(folder), `${name}.txt`)));
+						assert.deepStrictEqual(ended, knows ? [`build ${name}.strict 0`, `Run ${name} 0`] : [`Run ${name} 0`]);
+						assert.deepStrictEqual([asked.length, messages], [knows ? 1 : 0, []]);
+					});
+				} finally {
+					listener.dispose();
+				}
+			});
+	}
+
 	test('a file changed on disk keeps its unsaved text and is tested once that is discarded', async () => {
 		const settings = vscode.workspace.getConfiguration('files', { languageId: 'strict' });
 		await settings.update('autoSave', 'off', vscode.ConfigurationTarget.Workspace, true);
