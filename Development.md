@@ -13,7 +13,7 @@ bun run package      # Platform-specific VSIX with compiler and base types
 
 **F5** opens sibling Strict repository in Extension Development Host. `STRICT_ROOT` overrides compiler for packaging.
 
-Version in `package.json` is 1.0, the date of the build and a counter of two digits, `1.0.2026122301` is the first one of 2026-12-23.
+Version in `package.json` is 1.0 and the date of the build, `1.0.20261228`. Until 2026-12-27 a counter of two digits followed, those numbers are higher: install over them with `--force`.
 
 After packaging, install the VSIX and run **Developer: Reload Window**.
 
@@ -74,7 +74,8 @@ Tests, checks and traces of the editor run with `STRICT_LATER=0`, else each woul
 Extension runs commands in file's git repository, else workspace folder, else file's folder. Paths use `/`.
 A pull does not replace strict.exe. Play and builds offer `strict build` in its folder once for each pull that brought newer compiler sources (`pulledStrict.ts`: the log of git against the build time of `strict version`), never with own edits or unpushed commits there.
 
-Play (`strict run`) starts in the program's own folder. Without git and `Content` it starts in the workspace folder, Strict finds the types of other folders only from there.
+Play (`strict run`) starts `strict follow` beside the program, which brings saved changes into it; Stop ends both. A `STRICT_RUN` of the user is passed on, with `vm` changes do not arrive.
+It starts in the program's own folder. Without git and `Content` it starts in the workspace folder, Strict finds the types of other folders only from there.
 You can reproduce checks directly: `strict test <file>`, `strict check <folder>`, `strict build <file>`.
 `strict test <file> -` reads edited source from stdin; coverage adds `lines`. Program arguments follow base-types root:
 `strict <file> <root> <arguments>`. Package updates run as `strict update .` in target folder.

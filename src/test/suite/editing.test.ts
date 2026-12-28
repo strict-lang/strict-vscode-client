@@ -237,6 +237,31 @@ suite('editing with the installed strict', function () {
 		}
 	});
 
+	test('a saved change of a method is in the running program, Stop ends it', async function () {
+		if (process.env.STRICT_RUN === 'vm') {
+			this.skip(); // the older VM keeps the program as it started
+		}
+		const written = path.join(path.dirname(folder), 'lively.txt');
+		write('Lively/Livelier.strict', 'has number', 'Word Text', '\t"first" + number');
+		const program = write('Lively/Lively.strict', 'Run', '\tfor Range(0, 600)',
+			'\t\tFile("lively.txt").Append(Livelier(1).Word + " ")', '\t\tProcess.Wait(0.05)');
+		const text = () => fs.existsSync(written) ? fs.readFileSync(written, 'utf8') : '';
+		try {
+			await play(program);
+			await until('The start', () => text().includes('first1 '), playing);
+			const document = await open('Lively/Livelier.strict');
+			await vscode.window.activeTextEditor!.edit((edit) => edit.replace(new vscode.Range(2, 2, 2, 7), 'second'));
+			await document.save();
+			await until('The change', () => text().includes('second1 '), () => text().slice(-100));
+			assert.strictEqual(playing(), 'run Lively.strict', 'the same program goes on');
+		} finally {
+			await stop();
+		}
+		const end = text();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.strictEqual(text(), end);
+	});
+
 	test('Play saves changed helper files, on a helper it asks which of several programs to start', async () => {
 		const settings = vscode.workspace.getConfiguration('files', { languageId: 'strict' });
 		await settings.update('autoSave', 'off', vscode.ConfigurationTarget.Workspace, true);
