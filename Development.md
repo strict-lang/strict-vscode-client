@@ -13,7 +13,7 @@ bun run package      # Platform-specific VSIX with compiler and base types
 
 **F5** opens sibling Strict repository in Extension Development Host. `STRICT_ROOT` overrides compiler for packaging.
 
-Version in `package.json` is 1.0 and the date of the build, `1.0.20261228`. Until 2026-12-27 a counter of two digits followed, those numbers are higher: install over them with `--force`.
+Version in `package.json` is 1.0, the date of the build and a counter of two digits, `1.0.2026122802`. Without the counter a number is lower than all with it and installs over them only with `--force`.
 
 After packaging, install the VSIX and run **Developer: Reload Window**.
 
