@@ -134,6 +134,32 @@ suite('editing with the installed strict', function () {
 		}
 	});
 
+	test('Stop while a program is compiled, Stop twice and Play over a running program leave no old one running', async () => {
+		const ticks = (name: string) => fs.statSync(path.join(folder, name, 'ticks.txt'), { throwIfNoEntry: false })?.size ?? 0;
+		const ticking = (name: string) => write(`${name}/${name}.strict`, 'Run', '\tfor Range(0, 600)',
+			`\t\tFile("Editing/${name}/ticks.txt").Append("tick ")`, '\t\tProcess.Wait(0.05)');
+		const [first, second] = [ticking('Ticker'), ticking('Tocker')];
+		for (const wait of [0, 40, 150]) {
+			fs.appendFileSync(first.fsPath, `Changed${wait === 0 ? 'A' : wait === 40 ? 'B' : 'C'} Number\n\t${wait}\n`);
+			void play(first);
+			await new Promise((resolve) => setTimeout(resolve, wait));
+			await Promise.all([stop(), stop()]);
+			assert.deepStrictEqual([playing(), vscode.tasks.taskExecutions.length], [undefined, 0]);
+		}
+		await play(first);
+		await until('The first', () => ticks('Ticker') > 0, playing);
+		await play(second);
+		await until('The second', () => ticks('Tocker') > 0, playing);
+		const before = ticks('Ticker');
+		await play(second);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		assert.deepStrictEqual([ticks('Ticker'), playing(), vscode.tasks.taskExecutions.length], [before, 'run Tocker.strict', 1]);
+		await stop();
+		const after = ticks('Tocker');
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.strictEqual(ticks('Tocker'), after);
+	});
+
 	test('two Plays at once leave one program, the last one, a program that ends by itself is not stoppable any more', async () => {
 		const lasting = ['One', 'Two'].map((name) => write(`Piled/${name}.strict`, 'Run', '\tProcess.Wait(60)'));
 		await Promise.all([play(lasting[0]), play(lasting[0]), play(lasting[1])]);

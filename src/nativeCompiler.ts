@@ -68,9 +68,13 @@ export function memoryNow(): { free: number; total: number } {
  * also those of a file that is green by now, and a build does not wait for its tests. */
 export const withoutLastTests = { STRICT_LATER: '0' };
 
+/** Tests of one file in the new VM share its image: two at the same time (typed text, suggestions, a terminal) run each other's
+ * text and are red or green for it. The older VM keeps them apart, a STRICT_RUN of the user stays. */
+const testVm = () => ({ STRICT_RUN: process.env.STRICT_RUN || 'vm' });
+
 /** Runs root/strict in options.cwd, the project folder of the file it gets (see projectFolder), else in root. */
 export function runStrict(root: string, args: string[], options: RunOptions = {}): Promise<StrictRun> {
-	return runProcess(path.join(root, compilerFile), args, options.cwd ?? root, { ...options, env: { ...withoutLastTests, ...options.env } });
+	return runProcess(path.join(root, compilerFile), args, options.cwd ?? root, { ...options, env: { ...withoutLastTests, ...testVm(), ...options.env } });
 }
 
 const helps = new Map<string, Promise<string>>();

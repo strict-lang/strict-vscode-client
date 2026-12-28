@@ -1,6 +1,7 @@
 import * as path from 'path';
 import Mocha = require('mocha');
 import { glob } from 'glob';
+import { stopOwnServers } from '../../strictServers';
 
 async function main(): Promise<void> {
 	const mocha = new Mocha({ ui: 'tdd', color: true, timeout: 10000 });
@@ -17,7 +18,7 @@ async function main(): Promise<void> {
 			}
 			resolve();
 		});
-	});
+	}).finally(stopOwnServers);
 }
 
 main().catch((error) => {

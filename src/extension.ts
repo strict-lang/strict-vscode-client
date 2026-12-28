@@ -24,6 +24,7 @@ import { discoverStrictTests, isNativeHeader, isSlowHeader } from './scrunchDisc
 import { pullWithoutBuild } from './pulledStrict';
 import { registerScrunch, ScrunchController, ScrunchTester, testErrorSource } from './scrunch';
 import { atMostEvery, inSlices, manyAtOnce } from './slices';
+import { PlayedProgram, runsBesideServer } from './playedProgram';
 import { rememberClient, stopOwnServers } from './strictServers';
 import {
 	buildPlatforms, detectedTasks, nativeGame, releasePlatforms, runMethods, runTargets, StrictTask, taskCommand, testsLater
@@ -36,6 +37,8 @@ const builds = new Map<vscode.TaskExecution, () => void>();
 const taskEnds = new Map<vscode.TaskExecution, () => void>();
 /** Process ids of tasks. */
 const processIds = new WeakMap<vscode.TaskExecution, number>();
+/** Running programs that may use a strict server. */
+const programs = new Map<vscode.TaskExecution, PlayedProgram>();
 /** The build or program Play started, until it ends or Stop ends it. */
 let playing: { execution: vscode.TaskExecution; start: Promise<void>; started: () => void; end: Promise<void>; ended: () => void } | undefined;
 /** Grows with every Play and Stop, an older Play still waiting for its turn starts nothing. */
@@ -120,8 +123,12 @@ export function activate(context: vscode.ExtensionContext):
 		vscode.tasks.onDidStartTaskProcess(({ execution, processId }) => {
 			const root = strictRoot();
 			processIds.set(execution, processId);
+			const { definition, execution: process, scope } = execution.task;
+			if (root && definition.command === 'run' && process instanceof vscode.ProcessExecution && !process.options?.env?.STRICT_SERVER) {
+				programs.set(execution, new PlayedProgram(processId, root, strictCommand(definition as StrictTask, root, scope).source));
+			}
 			if (playing?.execution === execution) { playing.started(); }
-			if (root && execution.task.definition.type === 'strict') {
+			if (root && definition.type === 'strict') {
 				taskEnds.set(execution, rememberClient(processId, path.join(root, compilerFile), Date.now() - taskStartMs));
 			}
 		}),
@@ -133,6 +140,8 @@ export function activate(context: vscode.ExtensionContext):
 			releases.delete(event.execution);
 			taskEnds.get(event.execution)?.();
 			taskEnds.delete(event.execution);
+			void programs.get(event.execution)?.ended();
+			programs.delete(event.execution);
 			afterTask(event.execution.task, event.exitCode);
 		}),
 		vscode.tasks.onDidEndTask((event) => {
@@ -187,6 +196,7 @@ export function activate(context: vscode.ExtensionContext):
 export async function deactivate(): Promise<void> {
 	holdTests?.();
 	stopProcesses();
+	await Promise.all([...programs.values()].map((program) => program.stop()));
 	await stopOwnServers();
 }
 
@@ -261,7 +271,7 @@ async function stopPlaying(): Promise<void> {
 		await wait(stopped.start);
 		const id = processIds.get(stopped.execution);
 		if (id !== undefined && playing === stopped) {
-			await stopTree(id);
+			await (programs.get(stopped.execution)?.stop() ?? stopTree(id));
 			await wait(stopped.end);
 		}
 	}
@@ -461,7 +471,7 @@ function strictCommand(definition: StrictTask, root: string, scope?: vscode.Work
 
 /** `strict` task, also usable in tasks.json: { "type": "strict", "file": "Examples/FizzBuzz.strict", "args": [] }, with
  * "command": "test", "check", "build" or "update" strict runs that on the file or folder instead of its Run method, "run"
- * runs it on the VM in its own process (no server, so ending the task ends the program and its window). Problems
+ * runs it on the VM in its own process, so ending the task ends the program and its window (see runsBesideServer). Problems
  * ($strict) only when strict runs in the workspace folder they are read relative to, terminal links in any folder of the window.
  * Failed tests are no problems of a build or program that leaves them to the background, showLastTests marks these. */
 async function runTask(definition: vscode.TaskDefinition, scope?: vscode.WorkspaceFolder | vscode.TaskScope): Promise<vscode.Task | undefined> {
@@ -475,12 +485,13 @@ async function runTask(definition: vscode.TaskDefinition, scope?: vscode.Workspa
 	const isLater = !definition.command || testsLater(definition as StrictTask);
 	// The editor marks errors itself, those of a program are read and opened in its terminal.
 	const matcher = definition.command === 'run' ? [] : !isLater || !await hasLastTests(root) ? '$strict' : definition.command ? '$strict-build' : '$strict-run';
-	const env = { ...androidEnvironment(), ...(isLater ? {} : withoutLastTests),
-		...(definition.command === 'run' ? { STRICT_SERVER: '0' } : {}) };
+	const hasFolder = !!vscode.workspace.workspaceFolders?.length;
+	const env: Record<string, string> = { ...androidEnvironment(), ...(isLater ? {} : withoutLastTests),
+		...(definition.command === 'run' && !(hasFolder && await runsBesideServer(root, source)) ? { STRICT_SERVER: '0' } : {}) };
 	const game = !definition.command ? nativeGame(source) : undefined;
 	const execution = game ? new vscode.CustomExecution(async () => processTerminal(strict,
 		['build', strictPath(cwd, source)], cwd, { ...game, args: definition.args as string[] ?? [] }))
-		: vscode.workspace.workspaceFolders?.length ? new vscode.ProcessExecution(strict, args, { cwd, env })
+		: hasFolder ? new vscode.ProcessExecution(strict, args, { cwd, env })
 			: new vscode.CustomExecution(async () => processTerminal(strict, args, cwd, undefined, env));
 	const task = new vscode.Task(definition, scope ?? vscode.TaskScope.Workspace, name, 'strict', execution,
 		folder && normalizeFsPath(folder) === normalizeFsPath(cwd) ? matcher : []);

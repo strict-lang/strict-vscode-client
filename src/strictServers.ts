@@ -4,8 +4,8 @@ import * as path from 'path';
 
 /** When a `strict` this extension started ran, ended is missing while it runs. */
 export type Client = { started: number; ended?: number };
-/** A running process, created in ms since 1970. */
-export type Listed = { id: number; parent: number; created: number };
+/** A running process, created in ms since 1970, isServer for `strict serve`. */
+export type Listed = { id: number; parent: number; created: number; isServer?: boolean };
 type Server = { stamp: string; text: string; id: number };
 
 /** Clocks of processes and of this one differ by less. */
@@ -53,7 +53,7 @@ export async function stopOwnServers(): Promise<void> {
 }
 
 /** The servers in folder (obj of Strict): `strict.server<slot>` holds port and process id of each. */
-async function serversIn(folder: string): Promise<Server[]> {
+export async function serversIn(folder: string): Promise<Server[]> {
 	const names = await fs.promises.readdir(folder).catch(() => []);
 	return names.filter((name) => name.startsWith('strict.server')).flatMap((name) => {
 		const stamp = path.join(folder, name);
@@ -84,13 +84,15 @@ function stopIdle(server: Server): boolean {
 	return true;
 }
 
-function listProcesses(): Promise<Listed[]> {
-	const command = 'Get-CimInstance Win32_Process -Filter "Name=\'cmd.exe\' or Name like \'strict%\'" | ForEach-Object { ' +
-		'"$($_.ProcessId) $($_.ParentProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }';
+export function listProcesses(): Promise<Listed[]> {
+	const command = 'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine | ' +
+		'Where-Object CreationDate | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) ' +
+		'$(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()) ' +
+		'$([int]($_.Name -like \'strict*\' -and $_.CommandLine -match \' serve( [0-9a-z]+)? *$\'))" }';
 	return new Promise((resolve) => execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', command],
 		{ windowsHide: true }, (_error, text) => resolve(text.split(/\r?\n/).filter(Boolean).map((line) => {
-			const [id, parent, created] = line.split(' ').map(Number);
-			return { id, parent, created };
+			const [id, parent, created, serves] = line.split(' ').map(Number);
+			return { id, parent, created, isServer: serves === 1 };
 		}))));
 }
 

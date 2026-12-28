@@ -1,6 +1,7 @@
 import * as path from 'path';
 import Mocha = require('mocha');
 import { glob } from 'glob';
+import { stopOwnServers } from '../../strictServers';
 
 /** Leaves the tests of one part, STRICT_TEST_PART is e.g. 0/4 for the first of four: every count-th suite, a suite with its own
  * setup is split by tests. Returns how many tests all parts have. */
@@ -27,7 +28,7 @@ export async function run(): Promise<void> {
 	mocha.files = [];
 	const [part, count] = (process.env.STRICT_TEST_PART ?? '0/1').split('/').map(Number);
 	console.log(`Part ${part + 1} of ${count}, ${keepPart(mocha.suite, part, count)} tests in all parts`);
-	return new Promise((resolve, reject) => {
+	return new Promise<void>((resolve, reject) => {
 		try {
 			mocha.run((failures: number) => {
 				if (failures > 0) {
@@ -40,5 +41,5 @@ export async function run(): Promise<void> {
 			console.error(err);
 			reject(err);
 		}
-	});
+	}).finally(stopOwnServers); // VS Code is ended without its deactivate, servers would keep their memory for hours
 }

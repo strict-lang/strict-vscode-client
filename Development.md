@@ -75,6 +75,9 @@ Extension runs commands in file's git repository, else workspace folder, else fi
 A pull does not replace strict.exe. Play and builds offer `strict build` in its folder once for each pull that brought newer compiler sources (`pulledStrict.ts`: the log of git against the build time of `strict version`), never with own edits or unpushed commits there.
 
 Play (`strict run`) starts `strict follow` beside the program, which brings saved changes into it; Stop ends both. A `STRICT_RUN` of the user is passed on, with `vm` changes do not arrive.
+On Windows it uses the resident server of Strict (`playedProgram.ts`), which compiles a changed game faster and serves the changes of the running one. The program itself runs in its own process, so Stop ends it and what it started, the server stays.
+The older VM runs a program inside the server, where it outlives Stop. So Play sets `STRICT_SERVER=0` for a Strict before 2026-12-28 00:29, for `STRICT_RUN=vm`, without an open folder and when `obj/<program>.steps` says the new VM refused the program. When it is refused right after an edit, Play finds the server its process is connected to and ends that one with it.
+Tests of the editor run with `STRICT_RUN=vm`: two tests of one file at the same time share the image of the new VM and get each other's results.
 It starts in the program's own folder. Without git and `Content` it starts in the workspace folder, Strict finds the types of other folders only from there.
 You can reproduce checks directly: `strict test <file>`, `strict check <folder>`, `strict build <file>`.
 `strict test <file> -` reads edited source from stdin; coverage adds `lines`. Program arguments follow base-types root:
