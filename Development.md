@@ -13,7 +13,7 @@ bun run package      # Platform-specific VSIX with compiler and base types
 
 **F5** opens sibling Strict repository in Extension Development Host. `STRICT_ROOT` overrides compiler for packaging.
 
-Version in `package.json` is 1.0, the date of the build and a counter of two digits, `1.0.2026122803`. Without the counter a number is lower than all with it and installs over them only with `--force`.
+Version in `package.json` is 1.0, the date of the build and a counter of two digits, `1.0.2026122804`. Without the counter a number is lower than all with it and installs over them only with `--force`.
 
 After packaging, install the VSIX and run **Developer: Reload Window**.
 
@@ -76,8 +76,7 @@ A pull does not replace strict.exe. Play and builds offer `strict build` in its 
 
 Play (`strict run`) starts `strict follow` beside the program, which brings saved changes into it; Stop ends both. A `STRICT_RUN` of the user is passed on, with `vm` changes do not arrive.
 On Windows it uses the resident server of Strict (`playedProgram.ts`), which compiles a changed game faster and serves the changes of the running one. The program itself runs in its own process, so Stop ends it and what it started, the server stays.
-The older VM runs a program inside the server, where it outlives Stop. So Play sets `STRICT_SERVER=0` for a Strict before 2026-12-28 00:29, for `STRICT_RUN=vm`, without an open folder and when `obj/<program>.steps` says the new VM refused the program. When it is refused right after an edit, Play finds the server its process is connected to and ends that one with it.
-Tests of the editor run with `STRICT_RUN=vm`: two tests of one file at the same time share the image of the new VM and get each other's results.
+Until the Strict of 2026-12-28 14:50 the older VM runs a program inside the server, where it outlives Stop. So Play sets `STRICT_SERVER=0` for a Strict before 2026-12-28 00:29, for `STRICT_RUN=vm`, without an open folder and when `obj/<program>.steps` says the new VM refused the program. When it is refused right after an edit, Play finds the server its process is connected to and ends that one with it.
 It starts in the program's own folder. Without git and `Content` it starts in the workspace folder, Strict finds the types of other folders only from there.
 You can reproduce checks directly: `strict test <file>`, `strict check <folder>`, `strict build <file>`.
 `strict test <file> -` reads edited source from stdin; coverage adds `lines`. Program arguments follow base-types root:
