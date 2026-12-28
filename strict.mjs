@@ -1,6 +1,6 @@
 // Finds strict like the extension does (newest Strict repository like ../Strict, else the first on PATH) and prints its
 // version. `bun strict.mjs package` also packages the .vsix with a copy of it and the base .strict types in strict/, so
-// the installed extension works without a Strict repository. strict/ only exists while packaging.
+// the installed extension works without a Strict repository, a path behind it is the file to write. strict/ only exists while packaging.
 import { execFileSync } from 'child_process';
 import { cpSync, readdirSync, rmSync } from 'fs';
 import { join } from 'path';
@@ -21,7 +21,7 @@ if (packaging) {
 	}
 	try {
 		const { createVSIX } = await import('@vscode/vsce');
-		await createVSIX({ dependencies: false, target: `${process.platform}-${process.arch}` });
+		await createVSIX({ dependencies: false, target: `${process.platform}-${process.arch}`, packagePath: process.argv[3] });
 	} finally {
 		rmSync('strict', { recursive: true, force: true });
 	}

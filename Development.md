@@ -13,7 +13,10 @@ bun run package      # Platform-specific VSIX with compiler and base types
 
 **F5** opens sibling Strict repository in Extension Development Host. `STRICT_ROOT` overrides compiler for packaging.
 
-Version in `package.json` is 1.0, the date of the build and a counter of two digits, `1.0.2026122804`. Without the counter a number is lower than all with it and installs over them only with `--force`.
+Version in `package.json` is 1.0 and a date, `1.0.20261228`. Only the owner changes it, no script does.
+
+`git pull`, `bun install` and `bun run package` are enough for a package: it takes the version as it is and the `strict.exe` that lies in the sibling Strict folder (else the one on PATH), whose build time it prints first.
+Pulling Strict does not replace `strict.exe`, run `strict build` there before for the newest one. A package for a test goes into obj: `bun run package obj/trial.vsix`.
 
 After packaging, install the VSIX and run **Developer: Reload Window**.
 
