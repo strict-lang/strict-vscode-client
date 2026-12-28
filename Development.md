@@ -16,7 +16,7 @@ bun run package      # Platform-specific VSIX with compiler and base types
 Version in `package.json` is 1.0 and a date, `1.0.20261228`. Only the owner changes it, no script does.
 
 `git pull`, `bun install` and `bun run package` are enough for a package: it takes the version as it is and the `strict.exe` that lies in the sibling Strict folder (else the one on PATH), whose build time it prints first.
-Pulling Strict does not replace `strict.exe`, run `strict build` there before for the newest one. A package for a test goes into obj: `bun run package obj/trial.vsix`.
+Pulling Strict does not replace `strict.exe`, run `strict build` there before for the newest one. A package for a test goes into obj: `bun run package obj/trial.vsix`. It takes seconds and about half a GB of memory, `strict.mjs` gives vsce a small folder without obj.
 
 After packaging, install the VSIX and run **Developer: Reload Window**.
 
